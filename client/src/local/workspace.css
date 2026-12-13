@@ -34,5 +34,5 @@
 @media (max-width: 720px) {
   .workspace-source,
   .update-notice { padding-inline: 1.25rem; }
-  .workspace-source p { min-width: 0; }
+  .workspace-source p { flex: 1 1 100%; min-width: 0; order: 3; }
 }

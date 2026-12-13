@@ -161,6 +161,19 @@ describe('editing', () => {
     await waitFor(async () => expect((await saved()).title).toBe('Acme status'))
   })
 
+  it('returns focus to the button that opened a dialog, or to the heading when that button is gone', async () => {
+    const { user } = await open()
+    const opener = screen.getByRole('button', { name: 'Register service' })
+    await user.click(opener)
+    await user.keyboard('{Escape}')
+    expect(opener).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Delete Payments' }))
+    await user.click(screen.getByRole('button', { name: 'Delete service' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+  })
+
   it('keeps focus inside a dialog and closes it with Escape', async () => {
     const { user } = await open()
     await user.click(screen.getByRole('button', { name: 'Register service' }))
