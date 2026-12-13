@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "title": "Northstar status",
+  "services": [
+    { "id": "svc-api", "name": "Public API", "description": "Requests and responses", "status": "degraded" },
+    { "id": "svc-web", "name": "Web app", "description": "Customer dashboard", "status": "operational" }
+  ],
+  "incidents": [
+    {
+      "id": "inc-2026-01",
+      "serviceId": "svc-api",
+      "title": "Elevated response times",
+      "summary": "Some requests are taking longer than usual.",
+      "severity": "p2",
+      "status": "monitoring",
+      "createdAt": "2026-11-16T08:00:00.000Z",
+      "updatedAt": "2026-11-16T08:15:00.000Z",
+      "updates": [
+        { "id": "upd-01", "status": "investigating", "message": "We are checking API latency.", "createdAt": "2026-11-16T08:00:00.000Z" },
+        { "id": "upd-02", "status": "monitoring", "message": "Latency has started to return to normal.", "createdAt": "2026-11-16T08:15:00.000Z" }
+      ]
+    }
+  ]
+}
