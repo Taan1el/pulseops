@@ -5,6 +5,7 @@ const DATABASE_VERSION = 1;
 const STORE_NAME = 'settings';
 const WORKSPACE_KEY = 'workspace';
 const MODE_KEY = 'mode';
+const CHANNEL_NAME = 'pulseops-workspace';
 
 interface WorkspaceRecord<T> {
   version: 1;
@@ -28,6 +29,30 @@ const migrations: Record<number, Migration> = {
     database.createObjectStore(STORE_NAME);
   },
 };
+
+// Other tabs are told after every committed write. The tab id keeps a tab from reacting to its own message.
+const TAB_ID = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : String(Math.random());
+let sender: BroadcastChannel | undefined;
+
+function announceChange(): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  try {
+    sender ??= new BroadcastChannel(CHANNEL_NAME);
+    sender.postMessage({ type: 'workspace-changed', from: TAB_ID });
+  } catch {
+    // The other tabs still detect the change when they next try to save.
+  }
+}
+
+/** Calls the listener when another tab saves or clears the workspace. Returns a function that stops listening. */
+export function subscribeToChanges(listener: () => void): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => undefined;
+  const channel = new BroadcastChannel(CHANNEL_NAME);
+  channel.onmessage = (event: MessageEvent<{ type?: string; from?: string }>) => {
+    if (event.data?.type === 'workspace-changed' && event.data.from !== TAB_ID) listener();
+  };
+  return () => channel.close();
+}
 
 let databasePromise: Promise<IDBDatabase> | undefined;
 let operations: Promise<void> = Promise.resolve();
@@ -160,7 +185,10 @@ export function saveWorkspace<T>(data: T, options?: { mode?: WorkspaceMode; expe
         const read = store.get(WORKSPACE_KEY);
         let failure: unknown;
         let revision = 0;
-        transaction.oncomplete = () => resolve(revision);
+        transaction.oncomplete = () => {
+          announceChange();
+          resolve(revision);
+        };
         transaction.onabort = () => reject(failure ?? storageError(transaction, read, 'Browser storage write failed.'));
         transaction.onerror = () => reject(failure ?? storageError(transaction, read, 'Browser storage write failed.'));
         read.onsuccess = () => {
@@ -185,9 +213,28 @@ export function saveWorkspace<T>(data: T, options?: { mode?: WorkspaceMode; expe
   }
 }
 
+/**
+ * Empties the saved workspace even when the stored record cannot be read.
+ * The revision keeps counting, so an older tab cannot match a reused one.
+ */
 export function clearWorkspace(): Promise<void> {
-  // Keep the revision after clearing so an older tab cannot match a reused one.
-  return saveWorkspace(null).then(() => undefined);
+  return serialize(async () => {
+    const database = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(STORE_NAME);
+      const read = store.get(WORKSPACE_KEY);
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(storageError(transaction, read, 'Browser storage write failed.'));
+      transaction.onerror = () => reject(storageError(transaction, read, 'Browser storage write failed.'));
+      read.onsuccess = () => {
+        const current = read.result as { revision?: unknown } | undefined;
+        const previous = typeof current?.revision === 'number' && Number.isSafeInteger(current.revision) && current.revision >= 0 ? current.revision : 0;
+        store.put({ version: 1, data: null, revision: previous + 1 } satisfies WorkspaceRecord<null>, WORKSPACE_KEY);
+      };
+    });
+    announceChange();
+  });
 }
 
 export function loadMode(): Promise<WorkspaceMode> {

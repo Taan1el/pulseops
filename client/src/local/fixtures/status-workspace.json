@@ -1,13 +1,15 @@
 {
+  "schema": "pulseops.status",
   "version": 1,
   "title": "Northstar status",
   "services": [
     { "id": "svc-api", "name": "Public API", "description": "Requests and responses", "status": "degraded" },
-    { "id": "svc-web", "name": "Web app", "description": "Customer dashboard", "status": "operational" }
+    { "id": "svc-web", "name": "Web app", "description": "Customer dashboard", "status": "operational" },
+    { "id": "svc-pay", "name": "Payments", "description": "Card and invoice processing", "status": "operational" }
   ],
   "incidents": [
     {
-      "id": "inc-2026-01",
+      "id": "inc-latency",
       "serviceId": "svc-api",
       "title": "Elevated response times",
       "summary": "Some requests are taking longer than usual.",
@@ -16,8 +18,49 @@
       "createdAt": "2026-11-16T08:00:00.000Z",
       "updatedAt": "2026-11-16T08:15:00.000Z",
       "updates": [
-        { "id": "upd-01", "status": "investigating", "message": "We are checking API latency.", "createdAt": "2026-11-16T08:00:00.000Z" },
-        { "id": "upd-02", "status": "monitoring", "message": "Latency has started to return to normal.", "createdAt": "2026-11-16T08:15:00.000Z" }
+        { "id": "upd-latency-1", "status": "investigating", "message": "We are checking API latency.", "createdAt": "2026-11-16T08:00:00.000Z" },
+        { "id": "upd-latency-2", "status": "monitoring", "message": "Latency has started to return to normal.", "createdAt": "2026-11-16T08:15:00.000Z" }
+      ]
+    },
+    {
+      "id": "inc-login",
+      "serviceId": "svc-web",
+      "title": "Sign-in page not loading",
+      "summary": "Some people saw a blank sign-in page.",
+      "severity": "p3",
+      "status": "resolved",
+      "createdAt": "2026-11-10T09:00:00.000Z",
+      "updatedAt": "2026-11-10T10:30:00.000Z",
+      "updates": [
+        { "id": "upd-login-1", "status": "identified", "message": "A bad deploy is the cause.", "createdAt": "2026-11-10T09:05:00.000Z" },
+        { "id": "upd-login-2", "status": "resolved", "message": "The deploy was rolled back.", "createdAt": "2026-11-10T10:30:00.000Z" }
+      ]
+    },
+    {
+      "id": "inc-card-outage",
+      "serviceId": "svc-pay",
+      "title": "Card payments failing",
+      "summary": "Card payments were declined for all customers.",
+      "severity": "p1",
+      "status": "resolved",
+      "createdAt": "2026-10-02T14:00:00.000Z",
+      "updatedAt": "2026-10-03T01:00:00.000Z",
+      "updates": [
+        { "id": "upd-card-1", "status": "investigating", "message": "Our processor is down.", "createdAt": "2026-10-02T14:10:00.000Z" },
+        { "id": "upd-card-2", "status": "resolved", "message": "Payments are working again.", "createdAt": "2026-10-03T01:00:00.000Z" }
+      ]
+    },
+    {
+      "id": "inc-old",
+      "serviceId": "svc-pay",
+      "title": "Invoice emails delayed",
+      "summary": "Invoice emails arrived late.",
+      "severity": "p4",
+      "status": "resolved",
+      "createdAt": "2026-05-01T09:00:00.000Z",
+      "updatedAt": "2026-05-01T12:00:00.000Z",
+      "updates": [
+        { "id": "upd-old-1", "status": "resolved", "message": "Queue cleared.", "createdAt": "2026-05-01T12:00:00.000Z" }
       ]
     }
   ]

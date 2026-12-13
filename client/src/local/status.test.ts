@@ -1,97 +1,97 @@
 import { describe, expect, it } from 'vitest'
 import fixture from './fixtures/status-workspace.json'
-import { importStatus } from './importStatus.js'
-import { emptyWorkspace, overallStatus, parseWorkspace, statusHtml, type Workspace } from './status.js'
+import { importStatus } from './importStatus'
+import { MAX_FILE_BYTES, countUpdates, emptyWorkspace, exportJson, parseWorkspace, validateWorkspace, type Workspace } from './status'
 
 const source = JSON.stringify(fixture)
-const parsedFixture = (): Workspace => parseWorkspace(source)
-const validService = { id: 's1', name: 'API', description: 'API service', status: 'operational' }
-const validIncident = {
-  id: 'i1', serviceId: 's1', title: 'Issue', summary: 'Summary', severity: 'p2', status: 'investigating',
-  createdAt: '2026-11-16T08:00:00.000Z', updatedAt: '2026-11-16T08:00:00.000Z', updates: [],
-}
-const workspace = (services: unknown[] = [validService], incidents: unknown[] = []) => JSON.stringify({ version: 1, title: 'Status', services, incidents })
+const clone = () => JSON.parse(source) as Record<string, any>
+const asFile = (name: string, content: string): File =>
+  ({ name, size: new TextEncoder().encode(content).length, text: () => Promise.resolve(content) }) as File
 
-describe('local status workspace', () => {
-  it('creates an empty workspace with the standard title', () => {
-    expect(emptyWorkspace()).toEqual({ version: 1, title: 'Our service status', services: [], incidents: [] })
+describe('status.json parsing', () => {
+  it('accepts the fixture and counts what it holds', () => {
+    const workspace = parseWorkspace(source)
+    expect(workspace.services).toHaveLength(3)
+    expect(workspace.incidents).toHaveLength(4)
+    expect(countUpdates(workspace)).toBe(7)
   })
 
-  it('imports a small file and includes its filename in parse errors', async () => {
-    const asFile = (name: string, content: string): File => ({ name, size: new TextEncoder().encode(content).length, text: () => Promise.resolve(content) }) as File
-    const good = asFile('status.json', source)
-    await expect(importStatus(good)).resolves.toMatchObject({ title: 'Northstar status' })
-    const bad = asFile('broken-backup.json', 'not json')
-    await expect(importStatus(bad)).rejects.toThrow('broken-backup.json: Workspace file must contain valid JSON')
+  it('creates an empty workspace that is itself valid', () => {
+    expect(validateWorkspace(emptyWorkspace())).toEqual(emptyWorkspace())
   })
 
-  it('parses valid data, strips unknown fields, and keeps update history', () => {
-    const result = parseWorkspace(JSON.stringify({ ...fixture, extra: 'removed', services: [{ ...fixture.services[0], unknown: true }] }))
+  it('drops unknown fields instead of keeping them', () => {
+    const data = clone()
+    data.extra = 'removed'
+    data.services[0].unknown = true
+    const result = parseWorkspace(JSON.stringify(data))
     expect(result).not.toHaveProperty('extra')
     expect(result.services[0]).not.toHaveProperty('unknown')
-    expect(result.incidents[0].updates).toHaveLength(2)
   })
 
-  it('rejects invalid JSON, versions, required text and status values', () => {
-    expect(() => parseWorkspace('{')).toThrow('valid JSON')
-    expect(() => parseWorkspace('{"version":2,"title":"x","services":[],"incidents":[]}')).toThrow('version must be 1')
-    expect(() => parseWorkspace(workspace([{ ...validService, name: ' ' }]))).toThrow('name must be non-empty text')
-    expect(() => parseWorkspace(workspace([{ ...validService, status: 'unknown' }]))).toThrow('status has an invalid value')
+  it.each([
+    ['not json', 'the file is not valid JSON'],
+    ['[]', 'status.json must be an object'],
+  ])('rejects %s', (input, message) => {
+    expect(() => parseWorkspace(input)).toThrow(message)
   })
 
-  it('rejects duplicate IDs across services, incidents and updates', () => {
-    expect(() => parseWorkspace(workspace([validService, { ...validService, id: 's1' }]))).toThrow('duplicates')
-    expect(() => parseWorkspace(workspace([validService], [{ ...validIncident, updates: [{ id: 'i1', status: 'monitoring', message: 'x', createdAt: validIncident.createdAt }] }]))).toThrow('duplicates')
+  it.each([
+    ['wrong schema', (d: any) => { d.schema = 'other' }, 'schema must be "pulseops.status"'],
+    ['unsupported version', (d: any) => { d.version = 2 }, 'version must be 1'],
+    ['blank title', (d: any) => { d.title = '   ' }, 'title must be non-empty text'],
+    ['long service name', (d: any) => { d.services[1].name = 'x'.repeat(101) }, 'services[1].name must be at most 100 characters'],
+    ['bad service status', (d: any) => { d.services[0].status = 'broken' }, 'services[0].status must be one of operational, degraded, outage, maintenance'],
+    ['bad severity', (d: any) => { d.incidents[0].severity = 'p9' }, 'incidents[0].severity must be one of p1, p2, p3, p4'],
+    ['unknown service', (d: any) => { d.incidents[1].serviceId = 'nope' }, 'incidents[1].serviceId "nope" does not match any service id'],
+    ['duplicate id', (d: any) => { d.services[1].id = 'svc-api' }, 'services[1].id duplicates the id "svc-api"'],
+    ['duplicate update id', (d: any) => { d.incidents[1].updates[1].id = 'upd-login-1' }, 'duplicates the id "upd-login-1"'],
+    ['impossible date', (d: any) => { d.incidents[0].createdAt = '2026-02-31T08:00:00.000Z' }, 'incidents[0].createdAt must be a real calendar date'],
+    ['loose timestamp', (d: any) => { d.incidents[0].createdAt = '2026-11-16' }, 'incidents[0].createdAt must be a UTC timestamp'],
+    ['updated before created', (d: any) => { d.incidents[0].updatedAt = '2026-01-01T00:00:00.000Z' }, 'incidents[0].updatedAt must not be earlier than createdAt'],
+    ['update out of order', (d: any) => { d.incidents[1].updates[0].createdAt = '2026-11-10T08:00:00.000Z' }, 'incidents[1].updates[0].createdAt must fall between'],
+    ['control character', (d: any) => { d.services[0].name = 'bad\u0000name' }, 'services[0].name contains control characters'],
+    ['generatedAt', (d: any) => { d.generatedAt = 'yesterday' }, 'generatedAt must be a UTC timestamp'],
+  ])('rejects %s with the path and the expected value', (_name, change, message) => {
+    const data = clone()
+    change(data)
+    expect(() => parseWorkspace(JSON.stringify(data))).toThrow(message)
   })
 
-  it('checks service references, timestamps and impossible calendar dates', () => {
-    expect(() => parseWorkspace(workspace([validService], [{ ...validIncident, serviceId: 'missing' }]))).toThrow('does not reference a service')
-    expect(() => parseWorkspace(workspace([validService], [{ ...validIncident, createdAt: '2026-02-30T08:00:00.000Z' }]))).toThrow('valid date')
-    expect(() => parseWorkspace(workspace([validService], [{ ...validIncident, updatedAt: '2026-11-16T08:00:00Z' }]))).toThrow('canonical ISO timestamp')
-  })
-
-  it('enforces file, collection, string and update count limits', () => {
-    expect(() => parseWorkspace(' '.repeat(4 * 1024 * 1024 + 1))).toThrow('4 MiB')
-    expect(() => parseWorkspace(workspace(Array.from({ length: 101 }, (_, index) => ({ ...validService, id: `s${index}` }))))).toThrow('100 services')
-    expect(() => parseWorkspace(workspace([validService], Array.from({ length: 1001 }, (_, index) => ({ ...validIncident, id: `i${index}` }))))).toThrow('1000 incidents')
-    expect(() => parseWorkspace(workspace([validService], [{ ...validIncident, updates: Array.from({ length: 101 }, (_, index) => ({ id: `u${index}`, status: 'monitoring', message: 'x', createdAt: validIncident.createdAt })) }]))).toThrow('100 updates')
-    const many = Array.from({ length: 101 }, (_, index) => ({ ...validIncident, id: `i${index}`, updates: Array.from({ length: 100 }, (__, updateIndex) => ({ id: `u${index}-${updateIndex}`, status: 'monitoring', message: 'x', createdAt: validIncident.createdAt })) }))
-    expect(() => parseWorkspace(workspace([validService], many))).toThrow('10000 updates')
-    expect(() => parseWorkspace(workspace([{ ...validService, name: 'x'.repeat(101) }]))).toThrow('at most 100 characters')
-  })
-
-  it('derives overall status from services and unresolved incidents', () => {
-    expect(overallStatus(parsedFixture())).toBe('Degraded')
-    expect(overallStatus(parseWorkspace(workspace([validService], [validIncident])))).toBe('Degraded')
-    expect(overallStatus(parseWorkspace(workspace([validService], [{ ...validIncident, severity: 'p1' }])))).toBe('Outage')
-    expect(overallStatus(parseWorkspace(workspace([validService], [{ ...validIncident, status: 'resolved' }])))).toBe('Operational')
-  })
-
-  it('exports a deterministic standalone snapshot with escaped text and no scripts or external URLs', () => {
-    const malicious = parseWorkspace(workspace(
-      [{ ...validService, name: '<img src=x onerror="alert(1)">', description: ']]><script>bad()</script>&' }],
-      [{ ...validIncident, id: 'id" onmouseover="bad', title: '</title><script>bad()</script>', summary: '<b>raw</b>', updates: [{ id: 'up\' onclick=bad', status: 'investigating', message: '</p><img src=x>', createdAt: validIncident.createdAt }] }],
-    ))
-    const html = statusHtml(malicious, '2026-11-16T12:00:00.000Z')
-    expect(html).toContain('<html lang="en">')
-    expect(html).toContain("default-src 'none'")
-    expect(html).toContain('&lt;script&gt;bad()&lt;/script&gt;')
-    expect(html).toContain('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;')
-    expect(html).toContain('This page does not poll services or update itself.')
-    expect(html).not.toMatch(/<script|<img|fetch\s*\(|https?:\/\//i)
-    expect(statusHtml(parsedFixture(), '2026-11-16T12:00:00.000Z')).toBe(statusHtml(parsedFixture(), '2026-11-16T12:00:00.000Z'))
+  it('enforces size and count limits', () => {
+    const many = clone()
+    many.services = Array.from({ length: 101 }, (_, index) => ({ id: `s${index}`, name: 'A', description: 'B', status: 'operational' }))
+    many.incidents = []
+    expect(() => parseWorkspace(JSON.stringify(many))).toThrow('services must be an array with at most 100 services')
+    expect(() => parseWorkspace(' '.repeat(MAX_FILE_BYTES + 1))).toThrow('4 MiB')
   })
 })
 
+describe('status.json export and import', () => {
+  it('writes a versioned file with the time it was generated', () => {
+    const text = exportJson(parseWorkspace(source), '2026-11-17T12:00:00.000Z')
+    const data = JSON.parse(text)
+    expect(data).toMatchObject({ schema: 'pulseops.status', version: 1, generatedAt: '2026-11-17T12:00:00.000Z', title: 'Northstar status' })
+    expect(text.endsWith('\n')).toBe(true)
+  })
 
-describe('snapshot integrity', () => {
- it('reports no configured services instead of claiming healthy monitoring', () => { expect(overallStatus(emptyWorkspace())).toBe('No services configured') })
- it('rejects reversed incident dates and out-of-order updates', () => {
-  expect(() => parseWorkspace(workspace([validService], [{...validIncident, updatedAt:'2020-01-01T00:00:00.000Z'}]))).toThrow('precedes')
-  expect(() => parseWorkspace(workspace([validService], [{...validIncident, updates:[{id:'u0',status:'investigating',message:'Synthetic',createdAt:'2020-01-01T00:00:00.000Z'}]}]))).toThrow('chronological')
- })
- it('rejects control characters in text and identifiers', () => {
-  expect(() => parseWorkspace(workspace([{...validService,name:'bad\u0000name'}]))).toThrow('control')
-  expect(() => parseWorkspace(workspace([{...validService,id:'bad\nID'}]))).toThrow('control')
- })
+  it('round trips: exporting then importing gives back the same workspace', async () => {
+    const original = parseWorkspace(source)
+    const text = exportJson(original, '2026-11-17T12:00:00.000Z')
+    const imported: Workspace = await importStatus(asFile('status.json', text))
+    expect(imported).toEqual(original)
+    expect(exportJson(imported, '2026-11-17T12:00:00.000Z')).toBe(text)
+  })
+
+  it('names the file in import errors', async () => {
+    await expect(importStatus(asFile('broken-backup.json', 'not json'))).rejects.toThrow('broken-backup.json: the file is not valid JSON')
+    const data = clone()
+    data.services[0].status = 'broken'
+    await expect(importStatus(asFile('old.json', JSON.stringify(data)))).rejects.toThrow('old.json: services[0].status must be one of')
+  })
+
+  it('refuses files over the size limit before reading them', async () => {
+    const big = { name: 'huge.json', size: MAX_FILE_BYTES + 1, text: () => Promise.reject(new Error('should not read')) } as unknown as File
+    await expect(importStatus(big)).rejects.toThrow('huge.json: the file exceeds the 4 MiB limit')
+  })
 })
