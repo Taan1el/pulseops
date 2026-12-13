@@ -1,192 +1,412 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Download, FileUp, Pencil, Trash2, TriangleAlert } from 'lucide-react'
+import {
+  INCIDENT_STATUS_LABEL,
+  RESOLVED_WINDOW_DAYS,
+  SERVICE_STATUS_LABEL,
+  SEVERITY_LABEL,
+  computeHistory,
+  isOpen,
+  openIncidents,
+  pluralize,
+  recentlyResolved,
+  resolvedAt,
+  statusSentence,
+  summarizeHistory,
+} from './derive'
+import {
+  ConfirmDialog,
+  ImportDialog,
+  IncidentDialog,
+  ServiceDialog,
+  UpdateDialog,
+  type DeclareValue,
+  type Submit,
+} from './dialogs'
 import { downloadFile } from './files'
-import { importStatus } from './importStatus'
-import { emptyWorkspace, overallStatus, parseWorkspace, statusHtml, type LocalIncident, type LocalIncidentSeverity, type LocalIncidentStatus, type LocalService, type LocalServiceStatus, type Workspace } from './status'
-import { loadWorkspaceSnapshot, saveWorkspace } from './workspace'
+import { HistoryStrip } from './HistoryStrip'
+import {
+  addService,
+  declareIncident,
+  defaultContext,
+  deleteIncident,
+  deleteService,
+  editIncident,
+  postUpdate,
+  serviceImpact,
+  setTitle,
+  updateService,
+  type ServiceInput,
+  type UpdateInput,
+} from './ops'
+import { INCIDENT_STATUSES, LIMITS, exportJson, type LocalIncident, type LocalIncidentStatus, type LocalService, type Workspace } from './status'
+import { renderStatusHtml } from './statusHtml'
+import { useWorkspaceStore } from './useWorkspaceStore'
 import './local.css'
 
-const serviceStatuses: LocalServiceStatus[] = ['operational', 'degraded', 'outage', 'maintenance']
-const incidentStatuses: LocalIncidentStatus[] = ['investigating', 'identified', 'monitoring', 'resolved']
-const severities: LocalIncidentSeverity[] = ['p1', 'p2', 'p3', 'p4']
-const label = (value: string) => value[0].toUpperCase() + value.slice(1)
-const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`
-const when = (value: string) => new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-const errorText = (error: unknown) => error instanceof Error ? error.message : 'Browser storage failed. Try again.'
+type DialogState =
+  | { kind: 'service'; id?: string }
+  | { kind: 'incident'; id?: string }
+  | { kind: 'update'; id: string; status: LocalIncidentStatus }
+  | { kind: 'delete-service'; id: string }
+  | { kind: 'delete-incident'; id: string }
+  | { kind: 'import' }
+  | { kind: 'clear' }
 
-export function LocalStatus() {
-  const [workspace, setWorkspace] = useState<Workspace | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [changed, setChanged] = useState(false)
-  const [title, setTitle] = useState('')
-  const [serviceId, setServiceId] = useState<string | null>(null)
-  const [serviceName, setServiceName] = useState('')
-  const [serviceDescription, setServiceDescription] = useState('')
-  const [serviceStatus, setServiceStatus] = useState<LocalServiceStatus>('operational')
-  const [incidentId, setIncidentId] = useState<string | null>(null)
-  const [incidentServiceId, setIncidentServiceId] = useState('')
-  const [incidentTitle, setIncidentTitle] = useState('')
-  const [incidentSummary, setIncidentSummary] = useState('')
-  const [incidentSeverity, setIncidentSeverity] = useState<LocalIncidentSeverity>('p3')
-  const [incidentStatus, setIncidentStatus] = useState<LocalIncidentStatus>('investigating')
-  const [updateId, setUpdateId] = useState<string | null>(null)
-  const [updateStatus, setUpdateStatus] = useState<LocalIncidentStatus>('investigating')
-  const [updateMessage, setUpdateMessage] = useState('')
-  const [importOpen, setImportOpen] = useState(false)
-  const [importBusy, setImportBusy] = useState(false)
-  const [importError, setImportError] = useState('')
-  const [incoming, setIncoming] = useState<Workspace | null>(null)
-  const [exportOpen, setExportOpen] = useState(false)
-  const writeLock = useRef(false)
-  const revisionRef = useRef(0)
-  const dialogRef = useRef<HTMLDivElement>(null)
-  const fileRef = useRef<HTMLInputElement>(null)
-  const openerRef = useRef<HTMLElement | null>(null)
-  const wasImportOpen = useRef(false)
-  useEffect(() => {
-    if (importOpen) wasImportOpen.current = true
-    else if (wasImportOpen.current && !busy && !importBusy) {
-      wasImportOpen.current = false
-      openerRef.current?.focus()
-    }
-  }, [importOpen, busy, importBusy])
+type Filter = 'all' | 'open' | 'resolved'
+const FILTERS: Filter[] = ['all', 'open', 'resolved']
 
-  const loadId = useRef(0)
-  const mounted = useRef(true)
+const when = (iso: string): string => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+const clock = (date: Date): string => date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-  async function reload() {
-    if (writeLock.current) return
-    const request = ++loadId.current
-    setLoading(true)
-    setError('')
-    try {
-      const snapshot = await loadWorkspaceSnapshot<Workspace>()
-      if (!mounted.current || request !== loadId.current) return
-      const next = snapshot.data === null ? emptyWorkspace() : parseWorkspace(JSON.stringify(snapshot.data))
-      revisionRef.current = snapshot.revision
-      setWorkspace(next)
-      setTitle(next.title)
-      setNotice(snapshot.data ? 'Saved in this browser.' : 'New workspace. Changes are saved in this browser.')
-      setServiceId(null)
-      setIncidentId(null)
-      setUpdateId(null)
-    } catch (cause) {
-      if (!mounted.current || request !== loadId.current) return
-      setError(`Could not load saved workspace: ${errorText(cause)}`)
-    } finally { if (mounted.current && request === loadId.current) setLoading(false) }
-  }
-
-  useEffect(() => { mounted.current = true; void reload(); return () => { mounted.current = false; loadId.current += 1 } }, [])
-
-  async function commit(next: Workspace, message = 'Saved in this browser.'): Promise<boolean> {
-    if (writeLock.current) return false
-    writeLock.current = true
-    setBusy(true)
-    setError('')
-    try {
-      const checked = parseWorkspace(JSON.stringify(next))
-      const nextRevision = await saveWorkspace(checked, { expectedRevision: revisionRef.current })
-      if (!mounted.current) return false
-      revisionRef.current = nextRevision
-      setWorkspace(checked)
-      setTitle(checked.title)
-      setNotice(message)
-      setChanged(true)
-      return true
-    } catch (cause) {
-      const message = errorText(cause)
-      if (importOpen) setImportError(message)
-      setError(message.includes('another tab') ? `${message} Choose Reload saved to use the latest workspace.` : `Changes were not saved: ${message}`)
-      return false
-    } finally { writeLock.current = false; setBusy(false) }
-  }
-
-  function editService(service?: LocalService) {
-    setServiceId(service?.id ?? '')
-    setServiceName(service?.name ?? '')
-    setServiceDescription(service?.description ?? '')
-    setServiceStatus(service?.status ?? 'operational')
-  }
-
-  function editIncident(incident?: LocalIncident) {
-    setIncidentId(incident?.id ?? '')
-    setIncidentServiceId(incident?.serviceId ?? workspace?.services[0]?.id ?? '')
-    setIncidentTitle(incident?.title ?? '')
-    setIncidentSummary(incident?.summary ?? '')
-    setIncidentSeverity(incident?.severity ?? 'p3')
-    setIncidentStatus(incident?.status ?? 'investigating')
-  }
-
-  function closeImport() {
-    if (importBusy || busy) return
-    setImportOpen(false)
-    setIncoming(null)
-    setImportError('')
-    openerRef.current?.focus()
-  }
-
-  useEffect(() => {
-    if (!importOpen) return
-    if (!importBusy && !busy) {
-      if (incoming) document.getElementById('local-replace')?.focus()
-      else fileRef.current?.focus()
-    } else dialogRef.current?.focus()
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); if (!importBusy && !busy) closeImport() }
-      if (event.key !== 'Tab') return
-      const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)') ?? [])
-      if (!controls.length) { event.preventDefault(); dialogRef.current?.focus(); return }
-      const first = controls[0], last = controls[controls.length - 1]
-      if (document.activeElement === dialogRef.current || !dialogRef.current?.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return }
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [importOpen, importBusy, busy, incoming])
-
-  if (loading) return <main className="local-page"><p role="status">Loading your workspace...</p></main>
-  if (!workspace) return <main className="local-page"><p role="alert">{error}</p><button className="local-button" onClick={() => void reload()} type="button">Retry load</button></main>
-
-  const sortedIncidents = [...workspace.incidents].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  const activeCount = workspace.incidents.filter(item => item.status !== 'resolved').length
-  const disabled = busy || importBusy
-
-  return <div className="local-page">
-    <header className="local-head">
-      <div className="local-headline"><p className="local-wordmark">PulseOps</p><p className="local-kicker">Static status editor</p></div>
-      <h1 className="local-overall">{overallStatus(workspace)}</h1>
-      <p>This is a status page editor. It does not monitor services or update exported pages.</p>
-      <form className="local-title-form" onSubmit={event => { event.preventDefault(); void commit({ ...workspace, title: title.trim() }).then(ok => { if (!ok) setTitle(workspace.title) }) }}>
-        <label htmlFor="local-workspace-title">Status page title</label>
-        <div className="local-form-line"><input id="local-workspace-title" maxLength={200} onChange={event => setTitle(event.target.value)} required value={title} disabled={disabled}/><button className="local-button local-button-primary" disabled={disabled || title.trim() === workspace.title} type="submit">Save title</button></div>
-      </form>
-      <div className="local-status-line"><output aria-live="polite">{busy ? 'Saving...' : error ? 'Last change was not saved.' : notice}</output>{changed && <button className="local-link" onClick={() => { setExportOpen(true); setChanged(false) }} type="button">Export a backup</button>}</div>
-      {error && <div className="local-alert" role="alert"><span>{error}</span><button className="local-button" disabled={disabled} onClick={() => void reload()} type="button">Reload saved</button></div>}
-      <div className="local-actions"><button className="local-button" disabled={disabled} onClick={event => { openerRef.current = event.currentTarget; setImportOpen(true); setIncoming(null); setImportError(''); setError('') }} type="button">Import status JSON</button><div className="local-export"><button aria-expanded={exportOpen} className="local-button" disabled={disabled} onClick={() => setExportOpen(value => !value)} type="button">Export status</button>{exportOpen && <div className="local-export-menu"><button className="local-button" onClick={() => { downloadFile('status.json', JSON.stringify(workspace, null, 2), 'application/json'); setExportOpen(false) }} type="button">Download status.json</button><button className="local-button" onClick={() => { downloadFile('status.html', statusHtml(workspace), 'text/html'); setExportOpen(false) }} type="button">Download status.html</button></div>}</div></div>
-      <p className="local-meta">{count(workspace.services.length, 'service')} · {count(activeCount, 'active incident')} · Saved locally</p>
-    </header>
-
-    <main className="local-columns">
-      <section aria-labelledby="local-services-heading" className="local-rail">
-        <div className="local-section-head"><div><h2 id="local-services-heading">Services</h2><p>{count(workspace.services.length, 'service')}</p></div><button className="local-button" disabled={disabled || serviceId !== null} onClick={() => editService()} type="button">Add service</button></div>
-        {serviceId !== null && <form aria-label={serviceId ? 'Edit service' : 'New service'} className="local-edit-form" onSubmit={event => { event.preventDefault(); const item: LocalService = { id: serviceId || crypto.randomUUID(), name: serviceName.trim(), description: serviceDescription.trim(), status: serviceStatus }; const services = serviceId ? workspace.services.map(old => old.id === serviceId ? item : old) : [...workspace.services, item]; void commit({ ...workspace, services }).then(ok => { if (ok) setServiceId(null) }) }}>
-          <h3>{serviceId ? 'Edit service' : 'New service'}</h3><label>Name<input maxLength={100} required value={serviceName} onChange={event => setServiceName(event.target.value)} disabled={disabled}/></label><label>Description<textarea required maxLength={1000} value={serviceDescription} onChange={event => setServiceDescription(event.target.value)} disabled={disabled}/></label><label>Status<select aria-label="Status" value={serviceStatus} onChange={event => setServiceStatus(event.target.value as LocalServiceStatus)} disabled={disabled}>{serviceStatuses.map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label><div className="local-form-actions"><button className="local-button local-button-primary" disabled={disabled} type="submit">Save service</button><button className="local-button" disabled={disabled} onClick={() => setServiceId(null)} type="button">Cancel</button></div>
-        </form>}
-        {workspace.services.length === 0 ? <p className="local-empty">No services yet. Add one before declaring an incident.</p> : <ul className="local-service-list">{workspace.services.map(service => <li key={service.id}><div className="local-service-title"><strong>{service.name}</strong><span className={`local-status local-status-${service.status}`}>{label(service.status)}</span></div><p>{service.description}</p><div className="local-row-actions"><button className="local-link" disabled={disabled} onClick={() => editService(service)} type="button">Edit {service.name}</button><button className="local-link local-danger" disabled={disabled} onClick={() => { const references = workspace.incidents.filter(item => item.serviceId === service.id).length; if (references) { setError(`${service.name} has ${count(references, 'incident')}. Delete those incidents first.`); return } if (window.confirm(`Delete service ${service.name}?`)) void commit({ ...workspace, services: workspace.services.filter(item => item.id !== service.id) }) }} type="button">Delete {service.name}</button></div></li>)}</ul>}
-      </section>
-      <section aria-labelledby="local-incidents-heading" className="local-timeline-region">
-        <div className="local-section-head"><div><h2 id="local-incidents-heading">Incident timeline</h2><p>{count(workspace.incidents.length, 'incident')}, newest first</p></div><button className="local-button local-button-primary" disabled={disabled || incidentId !== null || workspace.services.length === 0} onClick={() => editIncident()} type="button">Declare incident</button></div>
-        {incidentId !== null && <form aria-label={incidentId ? 'Edit incident' : 'New incident'} className="local-edit-form" onSubmit={event => { event.preventDefault(); const now = new Date().toISOString(); const previous = workspace.incidents.find(item => item.id === incidentId); const item: LocalIncident = { id: previous?.id ?? crypto.randomUUID(), serviceId: incidentServiceId, title: incidentTitle.trim(), summary: incidentSummary.trim(), severity: incidentSeverity, status: incidentStatus, createdAt: previous?.createdAt ?? now, updatedAt: now, updates: previous?.updates ?? [] }; const incidents = previous ? workspace.incidents.map(old => old.id === previous.id ? item : old) : [...workspace.incidents, item]; void commit({ ...workspace, incidents }).then(ok => { if (ok) setIncidentId(null) }) }}>
-          <h3>{incidentId ? 'Edit incident' : 'New incident'}</h3><div className="local-form-grid"><label>Service<select aria-label="Service" value={incidentServiceId} onChange={event => setIncidentServiceId(event.target.value)} disabled={disabled}>{workspace.services.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Severity<select aria-label="Severity" value={incidentSeverity} onChange={event => setIncidentSeverity(event.target.value as LocalIncidentSeverity)} disabled={disabled}>{severities.map(value => <option key={value} value={value}>{value.toUpperCase()}</option>)}</select></label></div><label>Title<input maxLength={200} required value={incidentTitle} onChange={event => setIncidentTitle(event.target.value)} disabled={disabled}/></label><label>Summary<textarea maxLength={5000} required value={incidentSummary} onChange={event => setIncidentSummary(event.target.value)} disabled={disabled}/></label><label>Status<select aria-label="Status" value={incidentStatus} onChange={event => setIncidentStatus(event.target.value as LocalIncidentStatus)} disabled={disabled}>{incidentStatuses.map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label><p className="local-help">Status changes in this form update the incident record. Use Add timeline update to publish a dated status change.</p><div className="local-form-actions"><button className="local-button local-button-primary" disabled={disabled} type="submit">Save incident</button><button className="local-button" disabled={disabled} onClick={() => setIncidentId(null)} type="button">Cancel</button></div>
-        </form>}
-        {sortedIncidents.length === 0 ? <p className="local-empty">No incidents recorded.</p> : <ol className="local-timeline">{sortedIncidents.map(incident => <li key={incident.id}><div className="local-incident-top"><time dateTime={incident.createdAt}>{when(incident.createdAt)}</time><span className="local-severity">{incident.severity.toUpperCase()}</span><span className={`local-status local-status-${incident.status}`}>{label(incident.status)}</span></div><p className="local-incident-service">{workspace.services.find(item => item.id === incident.serviceId)?.name}</p><h3>{incident.title}</h3><p>{incident.summary}</p><ol className="local-update-list" aria-label={`Updates for ${incident.title}`}>{incident.updates.map(update => <li key={update.id}><time dateTime={update.createdAt}>{when(update.createdAt)}</time><strong>{label(update.status)}</strong><p>{update.message}</p></li>)}</ol><div className="local-row-actions"><button className="local-link" disabled={disabled} onClick={() => { setUpdateId(incident.id); setUpdateStatus(incident.status); setUpdateMessage('') }} type="button">Add timeline update for {incident.title}</button><button className="local-link" disabled={disabled} onClick={() => editIncident(incident)} type="button">Edit {incident.title}</button><button className="local-link local-danger" disabled={disabled} onClick={() => { if (window.confirm(`Delete incident ${incident.title} and its ${count(incident.updates.length, 'timeline update')}?`)) void commit({ ...workspace, incidents: workspace.incidents.filter(item => item.id !== incident.id) }) }} type="button">Delete {incident.title}</button></div>{updateId === incident.id && <form aria-label={`New timeline update for ${incident.title}`} className="local-edit-form" onSubmit={event => { event.preventDefault(); const now = new Date().toISOString(); const updated: LocalIncident = { ...incident, status: updateStatus, updatedAt: now, updates: [...incident.updates, { id: crypto.randomUUID(), status: updateStatus, message: updateMessage.trim(), createdAt: now }] }; void commit({ ...workspace, incidents: workspace.incidents.map(item => item.id === incident.id ? updated : item) }).then(ok => { if (ok) setUpdateId(null) }) }}><h4>New timeline update</h4><label>Status<select aria-label="Status" value={updateStatus} onChange={event => setUpdateStatus(event.target.value as LocalIncidentStatus)} disabled={disabled}>{incidentStatuses.map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label><label>Message<textarea maxLength={5000} required value={updateMessage} onChange={event => setUpdateMessage(event.target.value)} disabled={disabled}/></label><p className="local-help">The update receives the current date and time. Selecting Resolved records that transition in the timeline.</p><div className="local-form-actions"><button className="local-button local-button-primary" disabled={disabled} type="submit">Save timeline update</button><button className="local-button" disabled={disabled} onClick={() => setUpdateId(null)} type="button">Cancel</button></div></form>}</li>)}</ol>}
-      </section>
-    </main>
-
-    {importOpen && <div className="local-dialog-backdrop"><div aria-labelledby="local-import-heading" aria-modal="true" className="local-dialog" ref={dialogRef} role="dialog" tabIndex={-1}><h2 id="local-import-heading">Import status JSON</h2><p>Choose a status.json workspace backup. Importing replaces the saved title, services, incidents, and timeline updates.</p><label htmlFor="local-import-file">JSON file</label><input accept=".json,application/json" disabled={importBusy || busy} id="local-import-file" onChange={event => { const file = event.target.files?.[0]; setIncoming(null); setImportError(''); if (!file) return; setImportBusy(true); void importStatus(file).then(setIncoming).catch(cause => setImportError(errorText(cause))).finally(() => setImportBusy(false)) }} ref={fileRef} type="file"/>{importBusy && <p role="status">Checking file...</p>}{importError && <p className="local-error" role="alert">{importError}</p>}{incoming && <div className="local-import-preview"><h3>Replacement preview</h3><p>Saved workspace: {count(workspace.services.length, 'service')}, {count(workspace.incidents.length, 'incident')}, {count(workspace.incidents.reduce((sum, item) => sum + item.updates.length, 0), 'timeline update')}.</p><p>Imported workspace: {incoming.title}, {count(incoming.services.length, 'service')}, {count(incoming.incidents.length, 'incident')}, {count(incoming.incidents.reduce((sum, item) => sum + item.updates.length, 0), 'timeline update')}.</p><p>The saved workspace will be replaced.</p></div>}<div className="local-form-actions"><button id="local-replace" className="local-button local-button-primary" disabled={!incoming || importBusy || busy} onClick={() => { if (!incoming) return; void commit(incoming, 'Imported workspace saved in this browser.').then(ok => { if (ok) { setImportOpen(false); setIncoming(null); setServiceId(null); setIncidentId(null); setUpdateId(null); openerRef.current?.focus() } }) }} type="button">Replace saved workspace</button><button className="local-button" disabled={importBusy || busy} onClick={closeImport} type="button">Cancel import</button></div></div></div>}
-  </div>
+const DOT: Record<LocalService['status'], 'ok' | 'warn' | 'bad' | 'unknown'> = {
+  operational: 'ok',
+  degraded: 'warn',
+  outage: 'bad',
+  maintenance: 'unknown',
 }
 
+export function LocalStatus() {
+  const store = useWorkspaceStore()
+  const { workspace } = store
+  const [dialog, setDialog] = useState<DialogState | null>(null)
+  const [filter, setFilter] = useState<Filter>('all')
+  const [notice, setNotice] = useState('')
+  const [titleDraft, setTitleDraft] = useState('')
+  const [titleError, setTitleError] = useState('')
+
+  const savedTitle = workspace?.title
+  useEffect(() => { if (savedTitle !== undefined) setTitleDraft(savedTitle) }, [savedTitle])
+
+  const close = () => setDialog(null)
+
+  if (store.loading && !workspace) {
+    return <main className="main-content"><p role="status">Loading your workspace...</p></main>
+  }
+
+  if (!workspace) {
+    return (
+      <main className="main-content local-recovery">
+        <h1 className="timeline-heading" id="local-heading" tabIndex={-1}>Your saved workspace cannot be read</h1>
+        <div className="alert alert-error" role="alert">
+          <span className="alert-message"><TriangleAlert aria-hidden="true" size={16} strokeWidth={1.75} /> {store.loadError}</span>
+        </div>
+        <p>Nothing was changed. Try again, or clear the workspace to start over. Clearing deletes what is saved in this browser, and it cannot be undone.</p>
+        <div className="local-button-row">
+          <button className="btn btn-secondary" onClick={() => void store.reload()} type="button">Try again</button>
+          <button className="btn btn-danger" onClick={() => setDialog({ kind: 'clear' })} type="button">Clear workspace</button>
+        </div>
+        {dialog?.kind === 'clear' && <ClearDialog onClear={store.clear} onClose={close} workspace={null} />}
+      </main>
+    )
+  }
+
+  const now = new Date()
+  const sentence = statusSentence(workspace)
+  const history = computeHistory(workspace, now)
+  const open = openIncidents(workspace)
+  const resolvedRecently = recentlyResolved(workspace, now)
+  const disabled = store.busy
+  const serviceName = (id: string) => workspace.services.find((service) => service.id === id)?.name ?? ''
+
+  const incidents = [...workspace.incidents]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .filter((incident) => filter === 'all' || (filter === 'open' ? isOpen(incident) : !isOpen(incident)))
+
+  const submit = <T,>(message: string, edit: (current: Workspace, value: T) => Workspace): Submit<T> => async (value) => {
+    const error = await store.apply((current) => edit(current, value))
+    if (!error) setNotice(message)
+    return error
+  }
+
+  const exportHtmlFile = () => {
+    downloadFile('status.html', renderStatusHtml(workspace, new Date()), 'text/html;charset=utf-8')
+    setNotice('status.html downloaded. Publish it on any static host, or open it from disk.')
+  }
+  const exportJsonFile = () => {
+    downloadFile('status.json', exportJson(workspace, new Date().toISOString()), 'application/json')
+    store.markBackedUp()
+    setNotice('status.json downloaded. Import it later to keep editing.')
+  }
+
+  const dialogService = dialog && 'id' in dialog && dialog.id ? workspace.services.find((service) => service.id === dialog.id) : undefined
+  const dialogIncident = dialog && 'id' in dialog && dialog.id ? workspace.incidents.find((incident) => incident.id === dialog.id) : undefined
+
+  return (
+    <div className="app-layout">
+      <header className="masthead">
+        <div className="masthead-bar">
+          <p className="wordmark">PulseOps</p>
+          <div className="masthead-actions">
+            <button className="btn btn-secondary" disabled={disabled} onClick={() => setDialog({ kind: 'service' })} type="button">Register service</button>
+            <button className="btn btn-primary" disabled={disabled || workspace.services.length === 0} onClick={() => setDialog({ kind: 'incident' })} type="button">Declare incident</button>
+          </div>
+        </div>
+
+        <h1 aria-live="polite" className={`status-sentence tone-${sentence.tone}`} id="local-heading" tabIndex={-1}>{sentence.text}</h1>
+
+        <dl aria-label="Status page summary" className="dateline">
+          <div><dt>Services</dt><dd>{workspace.services.length}</dd></div>
+          <div><dt>Open incidents</dt><dd>{open.length}</dd></div>
+          <div><dt>Resolved, {RESOLVED_WINDOW_DAYS} days</dt><dd>{resolvedRecently.length}</dd></div>
+        </dl>
+      </header>
+
+      <main className="main-content">
+        {store.stale && (
+          <div className="alert alert-info local-block" role="status">
+            <span className="alert-message"><TriangleAlert aria-hidden="true" size={16} strokeWidth={1.75} /> This workspace was changed in another tab. Reload the saved version before editing, or your change will be refused.</span>
+            <button className="btn btn-secondary" disabled={disabled} onClick={() => void store.reload()} type="button">Reload saved workspace</button>
+          </div>
+        )}
+
+        <section aria-labelledby="publish-heading" className="publish">
+          <div className="publish-copy">
+            <h2 className="rail-heading" id="publish-heading">Publish</h2>
+            <p className="publish-scope">PulseOps builds a status page from what you enter here. It does not monitor anything.</p>
+            <output className="publish-note">{notice || (store.savedAt ? `Saved in this browser at ${clock(store.savedAt)}.` : 'Changes are saved in this browser as you make them.')}</output>
+            {store.unbackedChanges > 0 && (
+              <p className="publish-backup">
+                {pluralize(store.unbackedChanges, 'change')} since your last backup. Export status.json to keep a copy outside this browser.
+              </p>
+            )}
+          </div>
+          <form
+            className="publish-title"
+            onSubmit={(event) => {
+              event.preventDefault()
+              setTitleError('')
+              void store.apply((current) => setTitle(current, titleDraft)).then((error) => {
+                if (error) setTitleError(error)
+                else setNotice('Page title saved.')
+              })
+            }}
+          >
+            <div className="form-group">
+              <label htmlFor="local-title">Page title</label>
+              <input id="local-title" maxLength={LIMITS.title} onChange={(event) => setTitleDraft(event.target.value)} required value={titleDraft} />
+            </div>
+            <button className="btn btn-secondary" disabled={disabled || titleDraft.trim() === workspace.title} type="submit">Save title</button>
+            {titleError && <p className="local-error" role="alert">{titleError}</p>}
+          </form>
+          <div className="publish-actions">
+            <button className="btn btn-primary" onClick={exportHtmlFile} type="button"><Download aria-hidden="true" size={16} strokeWidth={1.75} /> Export status.html</button>
+            <button className="btn btn-secondary" onClick={exportJsonFile} type="button"><Download aria-hidden="true" size={16} strokeWidth={1.75} /> Export status.json</button>
+            <button className="btn btn-secondary" disabled={disabled} onClick={() => setDialog({ kind: 'import' })} type="button"><FileUp aria-hidden="true" size={16} strokeWidth={1.75} /> Import status.json</button>
+            <button className="btn btn-danger" disabled={disabled} onClick={() => setDialog({ kind: 'clear' })} type="button">Clear workspace</button>
+          </div>
+        </section>
+
+        <div className="newsroom">
+          <section aria-labelledby="services-heading" className="service-rail">
+            <h2 className="rail-heading" id="services-heading">Services</h2>
+            <p className="rail-count">{pluralize(workspace.services.length, 'service')}</p>
+            {workspace.services.length === 0 ? (
+              <div className="empty-state" role="status">No services yet. Register one to start your status page.</div>
+            ) : (
+              <ul aria-label="Services" className="service-list">
+                {workspace.services.map((service) => {
+                  const cells = history.get(service.id) ?? []
+                  const { incidentDays } = summarizeHistory(cells)
+                  return (
+                    <li aria-label={`${service.name}: ${service.status}`} className="service-item" key={service.id}>
+                      <div className="service-line">
+                        <span aria-hidden="true" className={`status-dot ${DOT[service.status]}`} />
+                        <span className="service-name">{service.name}</span>
+                      </div>
+                      <div className="service-sub">
+                        <span className={`status-text status-${service.status}`}>{SERVICE_STATUS_LABEL[service.status]}</span>
+                        <span className="service-tier">{incidentDays === 0 ? 'No incident days' : pluralize(incidentDays, 'incident day')}</span>
+                      </div>
+                      <HistoryStrip cells={cells} />
+                      <p className="service-description">{service.description}</p>
+                      <div className="entry-actions">
+                        <button aria-label={`Edit ${service.name}`} className="btn btn-sm btn-secondary" disabled={disabled} onClick={() => setDialog({ kind: 'service', id: service.id })} type="button"><Pencil aria-hidden="true" size={14} strokeWidth={1.75} /> Edit</button>
+                        <button aria-label={`Delete ${service.name}`} className="btn btn-sm btn-danger" disabled={disabled} onClick={() => setDialog({ kind: 'delete-service', id: service.id })} type="button"><Trash2 aria-hidden="true" size={14} strokeWidth={1.75} /> Delete</button>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section aria-labelledby="incidents-heading" className="timeline-region">
+            <div className="timeline-head">
+              <div>
+                <h2 className="timeline-heading" id="incidents-heading">Incident timeline</h2>
+                <p className="timeline-sub">{pluralize(incidents.length, 'incident')}, newest first.</p>
+              </div>
+              <div className="segmented" role="group" aria-label="Filter incidents by status">
+                {FILTERS.map((value) => (
+                  <button aria-pressed={filter === value} className={`segmented-btn ${filter === value ? 'active' : ''}`} key={value} onClick={() => setFilter(value)} type="button">
+                    {value === 'all' ? 'All' : value === 'open' ? 'Open' : 'Resolved'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {incidents.length === 0 ? (
+              <div className="empty-state" role="status">
+                {workspace.incidents.length === 0 ? 'No incidents recorded.' : 'No incidents match this filter.'}
+              </div>
+            ) : (
+              <ol aria-label="Incident timeline" className="incident-timeline">
+                {incidents.map((incident) => (
+                  <IncidentEntry
+                    disabled={disabled}
+                    incident={incident}
+                    key={incident.id}
+                    onDelete={() => setDialog({ kind: 'delete-incident', id: incident.id })}
+                    onEdit={() => setDialog({ kind: 'incident', id: incident.id })}
+                    onResolve={() => setDialog({ kind: 'update', id: incident.id, status: 'resolved' })}
+                    onUpdate={() => setDialog({ kind: 'update', id: incident.id, status: incident.status })}
+                    service={serviceName(incident.serviceId)}
+                  />
+                ))}
+              </ol>
+            )}
+          </section>
+        </div>
+      </main>
+
+      {dialog?.kind === 'service' && (!dialog.id || dialogService) && (
+        <ServiceDialog
+          onClose={close}
+          onSubmit={dialogService
+            ? submit<ServiceInput>('Service saved.', (current, value) => updateService(current, dialogService.id, value))
+            : submit<ServiceInput>('Service registered.', (current, value) => addService(current, value, defaultContext()))}
+          service={dialogService}
+        />
+      )}
+
+      {dialog?.kind === 'incident' && (!dialog.id || dialogIncident) && (
+        <IncidentDialog
+          incident={dialogIncident}
+          onClose={close}
+          onSubmit={dialogIncident
+            ? submit<DeclareValue>('Incident saved.', (current, value) => editIncident(current, dialogIncident.id, value))
+            : submit<DeclareValue>('Incident declared.', (current, value) => declareIncident(current, value, defaultContext()))}
+          services={workspace.services}
+        />
+      )}
+
+      {dialog?.kind === 'update' && dialogIncident && (
+        <UpdateDialog
+          incident={dialogIncident}
+          initialStatus={dialog.status}
+          onClose={close}
+          onSubmit={submit<UpdateInput>(dialog.status === 'resolved' ? 'Incident resolved.' : 'Update posted.', (current, value) => postUpdate(current, dialogIncident.id, value, defaultContext()))}
+        />
+      )}
+
+      {dialog?.kind === 'delete-service' && dialogService && (
+        <ConfirmDialog
+          confirmLabel="Delete service"
+          eyebrow="Service"
+          onClose={close}
+          onConfirm={() => submit<void>(`Deleted ${dialogService.name}.`, (current) => deleteService(current, dialogService.id))()}
+          title={`Delete ${dialogService.name}?`}
+        >
+          <DeleteServiceBody service={dialogService} workspace={workspace} />
+        </ConfirmDialog>
+      )}
+
+      {dialog?.kind === 'delete-incident' && dialogIncident && (
+        <ConfirmDialog
+          confirmLabel="Delete incident"
+          eyebrow="Incident"
+          onClose={close}
+          onConfirm={() => submit<void>('Incident deleted.', (current) => deleteIncident(current, dialogIncident.id))()}
+          title={`Delete ${dialogIncident.title}?`}
+        >
+          <p className="modal-subtitle">
+            This removes the incident and its {pluralize(dialogIncident.updates.length, 'timeline update')} from the page, the history strip and every export you make from now on. To keep the record, resolve the incident instead.
+          </p>
+        </ConfirmDialog>
+      )}
+
+      {dialog?.kind === 'import' && <ImportDialog current={workspace} onClose={close} onReplace={async (next) => {
+        const error = await store.replace(next)
+        if (!error) setNotice(`Imported ${next.title}.`)
+        return error
+      }} />}
+
+      {dialog?.kind === 'clear' && <ClearDialog onClear={store.clear} onClose={close} workspace={workspace} />}
+    </div>
+  )
+}
+
+function DeleteServiceBody({ service, workspace }: { service: LocalService; workspace: Workspace }) {
+  const impact = serviceImpact(workspace, service.id)
+  return (
+    <p className="modal-subtitle">
+      {impact.incidents === 0
+        ? `${service.name} has no incidents.`
+        : `${service.name} has ${pluralize(impact.incidents, 'incident')} with ${pluralize(impact.updates, 'timeline update')}. They are deleted with it.`}
+    </p>
+  )
+}
+
+function ClearDialog({ workspace, onClear, onClose }: { workspace: Workspace | null; onClear: () => Promise<string | null>; onClose: () => void }) {
+  return (
+    <ConfirmDialog confirmLabel="Clear workspace" eyebrow="Workspace" onClose={onClose} onConfirm={onClear} title="Clear your workspace?">
+      <p className="modal-subtitle">
+        {workspace
+          ? `This deletes ${pluralize(workspace.services.length, 'service')}, ${pluralize(workspace.incidents.length, 'incident')} and the page title from this browser. `
+          : 'This deletes the unreadable saved data from this browser. '}
+        It cannot be undone. Export status.json first if you want a copy.
+      </p>
+    </ConfirmDialog>
+  )
+}
+
+interface IncidentEntryProps {
+  incident: LocalIncident
+  service: string
+  disabled: boolean
+  onUpdate: () => void
+  onResolve: () => void
+  onEdit: () => void
+  onDelete: () => void
+}
+
+function IncidentEntry({ incident, service, disabled, onUpdate, onResolve, onEdit, onDelete }: IncidentEntryProps) {
+  const open = isOpen(incident)
+  const resolved = resolvedAt(incident)
+  const step = INCIDENT_STATUSES.indexOf(incident.status)
+  return (
+    <li aria-label={`Incident: ${incident.title}`} className={`incident-entry ${open ? 'is-active' : 'is-resolved'}`}>
+      <time className="incident-when" dateTime={incident.createdAt}>{when(incident.createdAt)}</time>
+      <div className="incident-entry-header">
+        <span className={`severity-badge severity-${incident.severity}`}>{SEVERITY_LABEL[incident.severity]}</span>
+        <span className="incident-service">{service}</span>
+      </div>
+      <h3 className="incident-title">{incident.title}</h3>
+      <p className="incident-summary">{incident.summary}</p>
+      <div aria-label="Incident progress" className="status-steps" role="group">
+        {INCIDENT_STATUSES.map((value, index) => (
+          <span className={`step ${index <= step ? 'is-done' : ''} ${value === incident.status ? 'is-current' : ''}`} key={value}>{INCIDENT_STATUS_LABEL[value]}</span>
+        ))}
+      </div>
+      {resolved && <p className="incident-summary">Resolved {when(resolved)}.</p>}
+      {incident.updates.length > 0 && (
+        <ul aria-label={`Updates for ${incident.title}`} className="incident-updates">
+          {incident.updates.map((update) => (
+            <li className="incident-update local-update" key={update.id}>
+              <time className="update-time" dateTime={update.createdAt}>{when(update.createdAt)}</time>
+              <span className="update-status">{INCIDENT_STATUS_LABEL[update.status]}</span>
+              <span className="update-message">{update.message}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="entry-actions">
+        <button aria-label={`Post update for ${incident.title}`} className="btn btn-sm btn-secondary" disabled={disabled} onClick={onUpdate} type="button">Post update</button>
+        {open && <button aria-label={`Resolve ${incident.title}`} className="btn btn-sm btn-secondary" disabled={disabled} onClick={onResolve} type="button">Resolve</button>}
+        <button aria-label={`Edit ${incident.title}`} className="btn btn-sm btn-secondary" disabled={disabled} onClick={onEdit} type="button"><Pencil aria-hidden="true" size={14} strokeWidth={1.75} /> Edit</button>
+        <button aria-label={`Delete ${incident.title}`} className="btn btn-sm btn-danger" disabled={disabled} onClick={onDelete} type="button"><Trash2 aria-hidden="true" size={14} strokeWidth={1.75} /> Delete</button>
+      </div>
+    </li>
+  )
+}
