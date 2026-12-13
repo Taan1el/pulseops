@@ -1,5 +1,6 @@
 /// <reference types="vitest" />
 import { defineConfig, loadEnv } from 'vite'
+import { localFirstBuild } from './localBuild'
 import react from '@vitejs/plugin-react'
 
 // `npm run build:pages` builds with --mode pages: static assets are served
@@ -13,7 +14,20 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
 
   return {
-    plugins: [react()],
+    plugins: [
+      react(),
+      ...(isPagesBuild
+        ? [localFirstBuild({
+            base: '/pulseops/',
+            name: 'PulseOps',
+            id: 'pulseops',
+            description: 'Edit service status and incidents in your browser and export a static status page.',
+            themeColor: '#f4f6fa',
+          })]
+        : []),
+    ],
+    // The Pages CSP allows fonts only from this origin, so fonts must never be inlined as data URLs.
+    build: { assetsInlineLimit: 0 },
     base: isPagesBuild ? '/pulseops/' : '/',
     server: {
       port: 5173,
