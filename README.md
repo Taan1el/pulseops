@@ -1,6 +1,6 @@
 # PulseOps
 
-PulseOps is a dashboard for tracking service health, declaring incidents, and following incident timelines from a single view.
+PulseOps is a dashboard for tracking service health, declaring incidents, and following incident timelines from a single view. The published site also lets you keep your own status page in the browser and export it as a single HTML file you can host anywhere.
 
 [![CI](https://github.com/Taan1el/pulseops/actions/workflows/ci.yml/badge.svg)](https://github.com/Taan1el/pulseops/actions/workflows/ci.yml)
 [![Pages](https://github.com/Taan1el/pulseops/actions/workflows/pages.yml/badge.svg)](https://github.com/Taan1el/pulseops/actions/workflows/pages.yml)
@@ -8,13 +8,13 @@ PulseOps is a dashboard for tracking service health, declaring incidents, and fo
 
 **Live demo:** https://taan1el.github.io/pulseops/
 
-The demo runs entirely in your browser: there is no backend behind it, and the data is simulated and stored in your browser's local storage.
+The site runs entirely in your browser: there is no backend behind it. Choose **Sample data** for a simulated dashboard (stored in local storage) or **Your workspace** to write your own status page (stored in IndexedDB). Nothing you enter leaves the browser.
 
 ## Screenshots
 
-![Status headline over a narrow service sidebar and the incident timeline](docs/screenshots/01-dashboard.png)
+![The workspace editor: the current status sentence, publish controls, services with 90-day history strips, and the incident timeline](docs/screenshots/01-editor.png)
 
-More screenshots: [a newly declared incident at the top of the timeline, with the service marked degraded in the sidebar](docs/screenshots/02-incident-declared.png), [the dashboard at phone width](docs/screenshots/03-mobile.png).
+More screenshots: [the exported status.html page, a snapshot you can host anywhere](docs/screenshots/02-status-html.png), [the editor at phone width](docs/screenshots/03-mobile.png).
 
 ## Features
 
@@ -26,6 +26,24 @@ More screenshots: [a newly declared incident at the top of the timeline, with th
 - Filter services by tier and incidents by status or severity.
 - A persistent error banner with a retry action when the dashboard's data fails to load. If a snapshot was already loaded, that data stays on screen with an outdated-data notice instead of disappearing.
 - Keyboard support in the three modals: Escape closes the open one, and focus moves to its first field automatically.
+
+## Your own status page
+
+On the published site, choose **Your workspace**. You write the page by hand: PulseOps does not monitor anything, and the status you set on a service is the status it shows.
+
+- Register services with a name, description and a status you set (operational, degraded, outage or maintenance).
+- Declare an incident against a service, optionally with an earlier start time for something that already happened, then post timeline updates. Each update carries a status change, and resolving is an update too.
+- The page headline, the open and recently resolved lists and a 90-day history strip per service are all derived from your incidents. A day counts from the incident's severity (P1 is an outage day, P2 to P4 are degraded days), in UTC.
+- Deleting a service also deletes its incidents; the confirmation says how many. Deleting or resolving an incident is always asked about first.
+- Changes are saved in this browser as you make them. If another tab changes the workspace, you are told, and a stale tab cannot overwrite the newer version.
+
+**Export status.html** writes one self-contained file: inline CSS, no scripts, no fonts or images to fetch, and its own restrictive Content Security Policy. Publish it on any static host, or open it from disk. It is a dated snapshot and does not update itself, so export again after a change.
+
+**Export status.json** writes an editable copy (`"schema": "pulseops.status"`, `"version": 1`) that you can import in another browser. Importing validates the whole file first, names the file and the first problem if it is rejected, and shows what will be replaced before anything is saved. The limits are 4 MiB, 100 services, 1000 incidents and 100 updates per incident. The editor reminds you how many changes you have made since your last backup.
+
+Your work is stored unencrypted in IndexedDB in this browser, so clearing site data deletes it: keep a status.json backup. If the saved data cannot be read, the editor says so and offers to retry or clear it, without changing anything first.
+
+The published build installs as an app and works offline after the first visit. It ships its own fonts, makes no requests to other hosts, and applies a Content Security Policy. When a new version is ready you are told, and it activates only when you choose to reload.
 
 ## Getting started
 
@@ -61,13 +79,13 @@ Run from the repository root unless noted.
 | `npm run dev:server` | Runs only the API, with automatic restarts on change. |
 | `npm run dev:client` | Runs only the Vite dev server for the dashboard. |
 | `npm run build` | Builds the server and the client for production. |
-| `npm run build:pages` | Builds the client as a static, backend-free bundle with demo mode on, base path `/pulseops/`, for GitHub Pages. |
+| `npm run build:pages` | Builds the client as a static, backend-free bundle for GitHub Pages: base path `/pulseops/`, the sample dashboard and the workspace editor, a service worker for offline use and a Content Security Policy. |
 | `npm test` | Runs the server and client test suites. |
 | `npm run lint` | Type-checks the server and the client. |
 
 ## How it works
 
-The client is a single-page React dashboard. In normal use it talks to the Express API over `/api/*`; the API keeps its state in a SQLite database (via Node's built-in `node:sqlite`) and applies the incident state machine before returning a response. The GitHub Pages build swaps the API client for an in-browser one with the same functions, backed by `localStorage` instead of a server, so the same UI works with no backend at all.
+The client is a single-page React dashboard. In normal use it talks to the Express API over `/api/*`; the API keeps its state in a SQLite database (via Node's built-in `node:sqlite`) and applies the incident state machine before returning a response. The GitHub Pages build swaps the API client for an in-browser one with the same functions, backed by `localStorage` instead of a server, so the same UI works with no backend at all. The workspace editor is separate from both: its data is a validated JSON document (`client/src/local/status.ts`) kept in IndexedDB, edited through pure functions (`ops.ts`) and rendered to `status.html` by `statusHtml.ts`.
 
 ```mermaid
 flowchart LR
@@ -96,6 +114,7 @@ pulseops/
   client/               React 19 + TypeScript dashboard (Vite)
     src/components/     Masthead, demo bar, service sidebar, incident timeline, modals
     src/services/       api.ts (HTTP client) and demoApi.ts (in-browser stand-in)
+    src/local/          Workspace editor: validation, edits, derived history, exports, storage, offline support
   server/               Express + TypeScript API
     src/routes/         Route definitions per resource
     src/controllers/    Request handling and input validation
@@ -174,12 +193,12 @@ curl -X POST http://localhost:4000/api/incidents \
 
 ## Testing
 
-68 tests across both workspaces, run with `npm test`:
+181 tests across both workspaces, run with `npm test`:
 
 - **Server** (`server/test/`): the domain logic in `shared/domain.ts` (slug generation, status transitions, metrics) with edge cases; the full HTTP API through `supertest`, covering happy paths, validation errors, not-found and conflict responses, malformed JSON, and static-client serving.
-- **Client** (`client/src/`): the dashboard's data loading, error and retry behavior (including stale in-flight requests), modal interactions and keyboard support, and the in-browser demo API's behavior against the same rules the server enforces.
+- **Client** (`client/src/`): the dashboard's data loading, error and retry behavior (including stale in-flight requests), modal interactions and keyboard support, and the in-browser demo API's behavior against the same rules the server enforces. The workspace editor has its own tests: strict validation of status files, every edit and its limits, the derived history and status sentence, the status.html export (structure, no scripts or external references, escaping, byte-for-byte repeatable), the JSON round trip, storage with revision checks, cross-tab notices and recovery from unreadable data, and the editor itself through dialogs, focus handling, import, export, clearing and stale-tab refusal.
 
-The client suite also includes automated accessibility checks (axe, WCAG 2 A and AA rules) for the status page and both dialogs. Color contrast cannot be computed in jsdom, so it is checked outside the test suite.
+The client suite also includes automated accessibility checks (axe, WCAG 2 A and AA rules) for the status page, the dialogs, the editor and the exported status.html. Color contrast cannot be computed in jsdom, so it is checked outside the test suite.
 
 No test suite mocks a heading render or snapshot-tests a component tree; each test exercises real behavior.
 
@@ -195,13 +214,15 @@ Builds the client and the server, then runs one container that serves the dashbo
 
 ### GitHub Pages (demo build)
 
-`npm run build:pages` builds the client with demo mode on and outputs static files to `client/dist`. `.github/workflows/pages.yml` builds and publishes that output on every push to `master`. The deploy step only runs once this repository is public; until then the build still has to pass.
+`npm run build:pages` builds the static client (sample dashboard plus workspace editor) into `client/dist`. `.github/workflows/pages.yml` builds and publishes that output on every push to `master`. The deploy step only runs once this repository is public; until then the build still has to pass.
 
 ## Design notes and limitations
 
 - The API has no authentication or authorization. Anyone who can reach it can create services and incidents. Do not expose it on a public network as-is.
 - State lives in a single SQLite file (`node:sqlite`), read and written by one process. It is not built for multiple API instances writing concurrently.
 - The demo build's data lives only in your browser's `localStorage`. Clearing site data or opening a private window starts you over; use "Reset demo data" in the banner to do that on purpose.
+- The workspace editor does not monitor anything and its exported page does not update itself. Server mode has no workspace editor, and the API still has no routes to edit or delete an incident.
+- Browser storage is not encrypted and can be cleared by the browser; export status.json to keep a copy.
 - Service uptime is a value you set (100% for a newly registered service); the dashboard averages and displays it, it does not measure real uptime.
 
 ## Roadmap

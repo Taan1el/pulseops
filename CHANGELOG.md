@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.0] - 2026-12-13
+
+### Added
+
+- A workspace editor on the published site (choose "Your workspace"): register services, set their status by hand, declare incidents with an optional earlier start time, post timeline updates, resolve, edit and delete. Changes are saved in IndexedDB as you make them.
+- A 90-day history strip per service and the page headline, open list and recently resolved list, all derived from your incidents.
+- Export status.html: one self-contained file with inline CSS, no scripts and no external references, under its own Content Security Policy. The same snapshot always produces the same bytes.
+- Export and import of status.json (`pulseops.status`, version 1). Import validates the whole file, reports the file name and the first problem, shows what will be replaced before saving, and leaves the saved workspace untouched on failure.
+- A reminder of how many changes were made since the last status.json export.
+- Cross-tab protection: other tabs are notified when the workspace changes, and a stale tab is refused instead of overwriting newer work.
+- Recovery when saved data cannot be read: the editor says why, changes nothing, and offers retry or a confirmed clear.
+- An offline Pages build: self-hosted fonts, an install manifest, a versioned service worker cache, a Content Security Policy, and an update notice that activates a new version only when you choose.
+- Confirmation dialogs for deleting a service (with the number of incidents and updates that go with it), deleting an incident, importing and clearing, with focus kept inside every dialog and returned to the control that opened it.
+
+### Changed
+
+- The Pages build now offers both the sample dashboard and the workspace editor behind a data source selector.
+- The screenshots in the README show the editor, the exported status page and the phone layout.
+
+### Fixed
+
+- The data source bar no longer squeezes its text into a narrow column on phones when the install button is shown.
+
 ## [Unreleased]
 
 ### Added
