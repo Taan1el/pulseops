@@ -1,6 +1,6 @@
 {
   "name": "pulseops",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Dashboard for tracking service health, declaring incidents, and following incident timelines.",

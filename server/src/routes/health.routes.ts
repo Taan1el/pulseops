@@ -15,7 +15,7 @@ export function createHealthRouter(db: Database): Router {
         timestamp: new Date().toISOString(),
         database: isDbHealthy ? 'connected' : 'disconnected',
         uptimeSeconds: process.uptime(),
-        version: '1.0.0',
+        version: '1.1.0',
       })
     } catch (err) {
       console.error('[PulseOps Health Check]:', err)
