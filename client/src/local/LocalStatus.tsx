@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Download, FileUp, Pencil, Trash2, TriangleAlert } from 'lucide-react'
 import {
   INCIDENT_STATUS_LABEL,
@@ -72,11 +72,12 @@ export function LocalStatus() {
   const [dialog, setDialog] = useState<DialogState | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
   const [notice, setNotice] = useState('')
-  const [titleDraft, setTitleDraft] = useState('')
+  const [titleEdit, setTitleEdit] = useState<{ base: string | undefined; text: string } | null>(null)
   const [titleError, setTitleError] = useState('')
 
   const savedTitle = workspace?.title
-  useEffect(() => { if (savedTitle !== undefined) setTitleDraft(savedTitle) }, [savedTitle])
+  // An edit only holds while the saved title it started from is still current; a save, a reload or an import shows the new title at once.
+  const titleDraft = titleEdit !== null && titleEdit.base === savedTitle ? titleEdit.text : savedTitle ?? ''
 
   const close = () => setDialog(null)
 
@@ -184,7 +185,7 @@ export function LocalStatus() {
           >
             <div className="form-group">
               <label htmlFor="local-title">Page title</label>
-              <input id="local-title" maxLength={LIMITS.title} onChange={(event) => setTitleDraft(event.target.value)} required value={titleDraft} />
+              <input id="local-title" maxLength={LIMITS.title} onChange={(event) => setTitleEdit({ base: savedTitle, text: event.target.value })} required value={titleDraft} />
             </div>
             <button className="btn btn-secondary" disabled={disabled || titleDraft.trim() === workspace.title} type="submit">Save title</button>
             {titleError && <p className="local-error" role="alert">{titleError}</p>}
