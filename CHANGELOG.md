@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Right after the workspace loads, reloads or is imported, the page title field shows the saved title instead of the previous one, and Save title stays disabled until you change it.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added
@@ -17,25 +23,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Recovery when saved data cannot be read: the editor says why, changes nothing, and offers retry or a confirmed clear.
 - An offline Pages build: self-hosted fonts, an install manifest, a versioned service worker cache, a Content Security Policy, and an update notice that activates a new version only when you choose.
 - Confirmation dialogs for deleting a service (with the number of incidents and updates that go with it), deleting an incident, importing and clearing, with focus kept inside every dialog and returned to the control that opened it.
-
-### Changed
-
-- The Pages build now offers both the sample dashboard and the workspace editor behind a data source selector.
-- The screenshots in the README show the editor, the exported status page and the phone layout.
-
-### Fixed
-
-- The data source bar no longer squeezes its text into a narrow column on phones when the install button is shown.
-
-## [Unreleased]
-
-### Added
-
 - A test that finds every scrolling container in the stylesheet and checks it is keyboard reachable and named, so new scrollable areas cannot ship without that.
 - Automated accessibility checks (axe, WCAG 2 A and AA rules) for the status page, the declare incident dialog and the register service dialog. Color contrast is verified outside jsdom.
 
 ### Changed
 
+- The Pages build now offers both the sample dashboard and the workspace editor behind a data source selector.
+- The screenshots in the README show the editor, the exported status page and the phone layout.
 - New visual identity modeled on a newsroom status page: one large serif sentence states the current health ("All systems operational" or the number of active incidents), with the 30-day figures on a single line below it.
 - The page now has two regions: a narrow service sidebar (status dot, name, uptime meter) on the left and the incident timeline as the main column on the right. On phones the timeline comes first.
 - Switched to Source Serif 4 for headings, Albert Sans for text and Spline Sans Mono for numbers and times, on a cool paper background with hairline rules and 4px corners.
@@ -49,6 +43,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Resized every button, input and link so no control is shorter than 44px.
 - Rewrote the UI copy in plain terms ("Declare incident", "Register service", "Update status") and removed promotional and jargon-heavy phrasing.
 - Replaced the cream demo banner with a slim, ink-on-white demo bar.
+
+### Fixed
+
+- The data source bar no longer squeezes its text into a narrow column on phones when the install button is shown.
 
 ## [1.0.0] - 2026-09-13
 
