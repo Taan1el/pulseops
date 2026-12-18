@@ -4,6 +4,12 @@ build
 coverage
 data
 .git
+**/coverage
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.pages
+*.log
 .gitignore
 *.md
 docs

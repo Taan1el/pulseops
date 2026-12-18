@@ -41,9 +41,6 @@ ENV NODE_ENV=production
 ENV PORT=4000
 ENV DATABASE_PATH=/app/data/pulseops.db
 
-# Install curl for container health checks
-RUN apk add --no-cache curl
-
 # Copy root manifests and production dependencies
 COPY package*.json ./
 COPY server/package*.json ./server/
@@ -65,7 +62,8 @@ USER node
 
 EXPOSE 4000
 
+# /livez answers as long as the process runs. The check uses node, so the image needs no curl.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -f http://localhost:4000/api/health || exit 1
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 4000) + '/livez').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 
 CMD ["node", "server/dist/server/src/index.js"]

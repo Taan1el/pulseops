@@ -13,12 +13,8 @@ services:
       - DATABASE_PATH=/app/data/pulseops.db
     volumes:
       - pulseops_data:/app/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:4000/api/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
+    # The image defines its own health check against /livez.
+    stop_grace_period: 15s
 
 volumes:
   pulseops_data:

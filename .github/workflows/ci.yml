@@ -46,10 +46,14 @@ jobs:
         run: |
           docker run -d --name pulseops-smoke -p 4000:4000 pulseops:ci
           for i in $(seq 1 20); do
-            if curl -sf http://localhost:4000/api/health; then break; fi
+            if curl -sf http://localhost:4000/livez; then break; fi
             sleep 1
           done
+          curl -sf http://localhost:4000/livez
+          curl -sf http://localhost:4000/readyz
           curl -sf http://localhost:4000/api/health
+          curl -sfI http://localhost:4000/ | grep -i "^content-security-policy:"
           curl -sf http://localhost:4000/ | grep -q "PulseOps"
+          docker inspect --format '{{.State.Health.Status}}' pulseops-smoke
           docker logs pulseops-smoke
           docker stop pulseops-smoke
