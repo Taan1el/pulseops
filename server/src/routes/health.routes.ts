@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { Database } from '../db/database.js'
+import { APP_VERSION } from '../utils/version.js'
 
 export function createHealthRouter(db: Database): Router {
   const router = Router()
@@ -15,7 +16,7 @@ export function createHealthRouter(db: Database): Router {
         timestamp: new Date().toISOString(),
         database: isDbHealthy ? 'connected' : 'disconnected',
         uptimeSeconds: process.uptime(),
-        version: '1.1.0',
+        version: APP_VERSION,
       })
     } catch (err) {
       console.error('[PulseOps Health Check]:', err)
