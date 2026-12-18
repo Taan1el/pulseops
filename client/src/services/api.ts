@@ -7,15 +7,34 @@ import type {
   IncidentUpdate,
   Service,
   SystemMetrics,
+  UpdateIncidentDto,
 } from '../../../shared/types'
 import { demoApi } from './demoApi'
 
 const BASE_URL = '/api'
 
-async function handleResponse<T>(res: Response): Promise<T> {
+interface ErrorBody {
+  detail?: unknown
+  error?: unknown
+  title?: unknown
+}
+
+const nonEmpty = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value : null)
+
+/**
+ * The server answers errors as application/problem+json (RFC 9457) and still sends the older
+ * `error` field. A body in either shape is read as JSON; anything else falls back to the status line.
+ */
+export async function errorMessage(res: Response): Promise<string> {
+  const body: ErrorBody | null = await res.json().catch(() => null)
+  return (
+    nonEmpty(body?.detail) ?? nonEmpty(body?.error) ?? nonEmpty(body?.title) ?? `HTTP ${res.status}: ${res.statusText || 'Request failed'}`
+  )
+}
+
+export async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    const errorBody = await res.json().catch(() => ({ error: 'Request failed' }))
-    throw new Error(errorBody.error || `HTTP ${res.status}: ${res.statusText}`)
+    throw new Error(await errorMessage(res))
   }
   const json: ApiResponse<T> = await res.json()
   if (!json.success && json.error) {
@@ -24,7 +43,17 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return json.data as T
 }
 
-const httpApi = {
+/** Pass the ETag from getIncidentVersion so a change made by someone else is refused instead of overwritten. */
+export interface WriteOptions {
+  ifMatch?: string | null
+}
+
+const jsonHeaders = (options?: WriteOptions): Record<string, string> => ({
+  'Content-Type': 'application/json',
+  ...(options?.ifMatch ? { 'If-Match': options.ifMatch } : {}),
+})
+
+export const httpApi = {
   async getHealth(): Promise<{ status: string; database: string }> {
     const res = await fetch(`${BASE_URL}/health`)
     return res.json()
@@ -53,6 +82,29 @@ const httpApi = {
   async getIncident(id: number): Promise<Incident> {
     const res = await fetch(`${BASE_URL}/incidents/${id}`)
     return handleResponse<Incident>(res)
+  },
+
+  async getIncidentVersion(id: number): Promise<{ incident: Incident; etag: string | null }> {
+    const res = await fetch(`${BASE_URL}/incidents/${id}`)
+    const incident = await handleResponse<Incident>(res)
+    return { incident, etag: res.headers.get('ETag') }
+  },
+
+  async updateIncident(id: number, patch: UpdateIncidentDto, options?: WriteOptions): Promise<Incident> {
+    const res = await fetch(`${BASE_URL}/incidents/${id}`, {
+      method: 'PATCH',
+      headers: jsonHeaders(options),
+      body: JSON.stringify(patch),
+    })
+    return handleResponse<Incident>(res)
+  },
+
+  async deleteIncident(id: number, options?: WriteOptions): Promise<{ id: number }> {
+    const res = await fetch(`${BASE_URL}/incidents/${id}`, {
+      method: 'DELETE',
+      headers: options?.ifMatch ? { 'If-Match': options.ifMatch } : undefined,
+    })
+    return handleResponse<{ id: number }>(res)
   },
 
   async createIncident(dto: CreateIncidentDto): Promise<Incident> {

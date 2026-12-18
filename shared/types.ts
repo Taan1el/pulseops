@@ -71,6 +71,12 @@ export interface CreateIncidentDto {
   initialStatus?: IncidentStatus
 }
 
+export interface UpdateIncidentDto {
+  title?: string
+  severity?: IncidentSeverity
+  status?: IncidentStatus
+}
+
 export interface AddIncidentUpdateDto {
   status: IncidentStatus
   message: string

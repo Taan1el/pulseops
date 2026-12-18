@@ -7,8 +7,8 @@ import type {
   CreateIncidentDto,
   Incident,
   IncidentSeverity,
-  IncidentStatus,
   IncidentUpdate,
+  UpdateIncidentDto,
 } from '../../../shared/types.js'
 
 export class IncidentService {
@@ -70,10 +70,7 @@ export class IncidentService {
     return { incident: updatedIncident, update }
   }
 
-  updateIncident(
-    id: number,
-    patch: { title?: string; severity?: IncidentSeverity; status?: IncidentStatus },
-  ): Incident {
+  updateIncident(id: number, patch: UpdateIncidentDto): Incident {
     const existing = this.incidentRepo.findById(id)
     if (!existing) {
       throw new HttpError(404, `Incident with ID ${id} not found`)
