@@ -159,7 +159,8 @@ export class IncidentRepository {
         [dto.status, resolvedAt, dto.incidentId],
       )
     } else {
-      this.db.execute('UPDATE incidents SET status = ? WHERE id = ?', [
+      // Moving out of resolved reopens the incident, so the old resolution time no longer applies.
+      this.db.execute('UPDATE incidents SET status = ?, resolved_at = NULL WHERE id = ?', [
         dto.status,
         dto.incidentId,
       ])
@@ -172,6 +173,26 @@ export class IncidentRepository {
       message: dto.message,
       createdAt: now,
     }
+  }
+
+  update(id: number, fields: { title?: string; severity?: IncidentSeverity }): void {
+    const sets: string[] = []
+    const params: (string | number)[] = []
+    if (fields.title !== undefined) {
+      sets.push('title = ?')
+      params.push(fields.title)
+    }
+    if (fields.severity !== undefined) {
+      sets.push('severity = ?')
+      params.push(fields.severity)
+    }
+    if (sets.length === 0) return
+    this.db.execute(`UPDATE incidents SET ${sets.join(', ')} WHERE id = ?`, [...params, id])
+  }
+
+  /** Removes the incident; its timeline updates go with it through the foreign key. */
+  delete(id: number): boolean {
+    return this.db.execute('DELETE FROM incidents WHERE id = ?', [id]).changes > 0
   }
 
   findUpdatesByIncidentId(incidentId: number): IncidentUpdate[] {

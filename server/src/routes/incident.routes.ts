@@ -16,6 +16,8 @@ export function createIncidentRouter(db: Database): Router {
   router.get('/:id', controller.getById)
   router.post('/', controller.create)
   router.post('/:id/updates', controller.addUpdate)
+  router.patch('/:id', controller.update)
+  router.delete('/:id', controller.remove)
 
   return router
 }

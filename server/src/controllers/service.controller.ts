@@ -1,9 +1,31 @@
 import type { Request, Response, NextFunction } from 'express'
 import { ServiceRepository } from '../repositories/service.repository.js'
-import type { CreateServiceDto, UpdateServiceDto } from '../../../shared/types.js'
+import { HttpError } from '../utils/http-error.js'
+import { assertIfMatch, setEtag } from '../middleware/etag.js'
+import {
+  LIMITS,
+  SERVICE_STATUSES,
+  SERVICE_TIERS,
+  atLeastOne,
+  bodyObject,
+  listOf,
+  oneOf,
+  parseId,
+  present,
+  text,
+} from '../validation.js'
 
-const VALID_TIERS = ['critical', 'standard', 'internal']
-const VALID_STATUSES = ['operational', 'degraded', 'outage', 'maintenance']
+const TIER_MESSAGE = `Invalid tier. Must be one of: ${listOf(SERVICE_TIERS)}`
+const STATUS_MESSAGE = `Invalid status. Must be one of: ${listOf(SERVICE_STATUSES)}`
+const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/
+
+function slugField(body: Record<string, unknown>): string | undefined {
+  const slug = text(body, 'slug', LIMITS.slug)
+  if (slug !== undefined && !SLUG.test(slug)) {
+    throw new HttpError(400, 'slug can only use lowercase letters, digits and single hyphens')
+  }
+  return slug
+}
 
 export class ServiceController {
   constructor(private serviceRepo: ServiceRepository) {}
@@ -19,12 +41,10 @@ export class ServiceController {
 
   getById = async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const id = Number(req.params.id)
+      const id = parseId(req.params.id)
       const service = this.serviceRepo.findById(id)
-      if (!service) {
-        res.status(404).json({ success: false, error: 'Service not found' })
-        return
-      }
+      if (!service) throw new HttpError(404, 'Service not found')
+      setEtag(res, service)
       res.json({ success: true, data: service })
     } catch (err) {
       next(err)
@@ -33,33 +53,20 @@ export class ServiceController {
 
   create = async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { name, description, tier, status } = req.body as CreateServiceDto
-      if (!name || typeof name !== 'string' || !description || typeof description !== 'string') {
-        res.status(400).json({
-          success: false,
-          error: 'Name and description are required',
-        })
-        return
+      const body = bodyObject(req.body, ['name', 'slug', 'description', 'tier', 'status'])
+      if (!present(body, 'name') || !present(body, 'description')) {
+        throw new HttpError(400, 'Name and description are required')
       }
+      const name = text(body, 'name', LIMITS.serviceName)!
+      const description = text(body, 'description', LIMITS.serviceDescription)!
+      const slug = slugField(body)
+      const tier = present(body, 'tier') ? oneOf(body, 'tier', SERVICE_TIERS, TIER_MESSAGE) : undefined
+      const status = present(body, 'status') ? oneOf(body, 'status', SERVICE_STATUSES, STATUS_MESSAGE) : undefined
 
-      if (tier && !VALID_TIERS.includes(tier)) {
-        res.status(400).json({
-          success: false,
-          error: `Invalid tier. Must be one of: ${VALID_TIERS.join(', ')}`,
-        })
-        return
-      }
-
-      if (status && !VALID_STATUSES.includes(status)) {
-        res.status(400).json({
-          success: false,
-          error: `Invalid status. Must be one of: ${VALID_STATUSES.join(', ')}`,
-        })
-        return
-      }
-
-      const service = this.serviceRepo.create({ name, description, tier, status })
-      res.status(201).json({ success: true, data: service })
+      const service = this.serviceRepo.create({ name, description, slug, tier, status })
+      res.status(201).location(`/api/services/${service.id}`)
+      setEtag(res, service)
+      res.json({ success: true, data: service })
     } catch (err) {
       next(err)
     }
@@ -67,30 +74,23 @@ export class ServiceController {
 
   update = async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const id = Number(req.params.id)
-      const data = req.body as UpdateServiceDto
+      const id = parseId(req.params.id)
+      const body = bodyObject(req.body, ['name', 'description', 'status', 'tier'])
+      atLeastOne(body)
 
-      if (data.tier && !VALID_TIERS.includes(data.tier)) {
-        res.status(400).json({
-          success: false,
-          error: `Invalid tier. Must be one of: ${VALID_TIERS.join(', ')}`,
-        })
-        return
+      const data = {
+        name: text(body, 'name', LIMITS.serviceName),
+        description: text(body, 'description', LIMITS.serviceDescription),
+        tier: oneOf(body, 'tier', SERVICE_TIERS, TIER_MESSAGE),
+        status: oneOf(body, 'status', SERVICE_STATUSES, STATUS_MESSAGE),
       }
 
-      if (data.status && !VALID_STATUSES.includes(data.status)) {
-        res.status(400).json({
-          success: false,
-          error: `Invalid status. Must be one of: ${VALID_STATUSES.join(', ')}`,
-        })
-        return
-      }
+      const existing = this.serviceRepo.findById(id)
+      if (!existing) throw new HttpError(404, 'Service not found')
+      assertIfMatch(req, existing)
 
-      const service = this.serviceRepo.update(id, data)
-      if (!service) {
-        res.status(404).json({ success: false, error: 'Service not found' })
-        return
-      }
+      const service = this.serviceRepo.update(id, data)!
+      setEtag(res, service)
       res.json({ success: true, data: service })
     } catch (err) {
       next(err)
