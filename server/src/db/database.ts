@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { SCHEMA_SQL } from './schema.js'
+import { runMigrations } from './migrations.js'
 
 export class Database {
   private db: DatabaseSync
@@ -11,11 +11,24 @@ export class Database {
       mkdirSync(dirname(location), { recursive: true })
     }
     this.db = new DatabaseSync(location)
-    this.init()
+    try {
+      this.configure()
+      runMigrations(this)
+    } catch (err) {
+      // Do not leave the file open when it cannot be used.
+      this.db.close()
+      throw err
+    }
   }
 
-  private init() {
-    this.db.exec(SCHEMA_SQL)
+  // These settings belong to the connection, not the file, so they are applied on every open.
+  private configure() {
+    // busy_timeout first, so the journal mode change below waits for a lock instead of failing.
+    this.db.exec('PRAGMA busy_timeout = 5000')
+    // An in-memory database has no file to journal; SQLite answers "memory" and ignores the request.
+    this.db.exec('PRAGMA journal_mode = WAL')
+    this.db.exec('PRAGMA synchronous = NORMAL')
+    this.db.exec('PRAGMA foreign_keys = ON')
   }
 
   queryAll<T>(sql: string, params: (string | number | null)[] = []): T[] {

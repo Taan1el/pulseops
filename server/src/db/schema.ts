@@ -1,5 +1,5 @@
+// Version 1 of the schema. Later changes go in migrations.ts as new versions, never here.
 export const SCHEMA_SQL = `
-PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS services (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
