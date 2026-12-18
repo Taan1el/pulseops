@@ -17,8 +17,10 @@ import type {
   ServiceStatus,
   ServiceTier,
   SystemMetrics,
+  UpdateIncidentDto,
 } from '../../../shared/types'
 import { computeSystemMetrics, generateSlug, nextServiceStatusForSeverity } from '../../../shared/domain'
+import { isQuotaError } from '../local/storageErrors'
 
 export const DEMO_STORAGE_KEY = 'pulseops:demo:v1'
 
@@ -147,12 +149,35 @@ function loadState(): DemoState {
   return seeded
 }
 
+// What the last attempt to save did. The page shows a notice while it is not 'saved', because
+// the demo keeps working in memory and would otherwise lose changes on reload without a word.
+export type DemoStorageState = 'saved' | 'full' | 'blocked'
+let storageState: DemoStorageState = 'saved'
+const storageListeners = new Set<() => void>()
+
+function setStorageState(next: DemoStorageState): void {
+  if (next === storageState) return
+  storageState = next
+  storageListeners.forEach((listener) => listener())
+}
+
+export const getDemoStorageState = (): DemoStorageState => storageState
+
+export function subscribeToDemoStorage(listener: () => void): () => void {
+  storageListeners.add(listener)
+  return () => {
+    storageListeners.delete(listener)
+  }
+}
+
 function persist(state: DemoState): void {
   try {
     localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // localStorage may be unavailable (private browsing, full quota). The
-    // demo still works for the current page load, it just will not persist.
+    setStorageState('saved')
+  } catch (error) {
+    // localStorage may be unavailable (private browsing) or full. The demo
+    // keeps working in memory for this page load and says so on screen.
+    setStorageState(isQuotaError(error) ? 'full' : 'blocked')
   }
 }
 
@@ -251,6 +276,79 @@ export const demoApi = {
       throw new Error('Incident not found')
     }
     return incident
+  },
+
+  // The demo has no HTTP layer, so there is no ETag: callers get null and skip If-Match.
+  async getIncidentVersion(id: number): Promise<{ incident: Incident; etag: string | null }> {
+    return { incident: await demoApi.getIncident(id), etag: null }
+  },
+
+  async updateIncident(id: number, patch: UpdateIncidentDto, _options?: { ifMatch?: string | null }): Promise<Incident> {
+    await delay(DEMO_LATENCY_MS)
+    const state = getState()
+    const keys = Object.keys(patch)
+    if (keys.length === 0) throw new Error('Provide at least one field to change')
+    const unknown = keys.filter((key) => !['title', 'severity', 'status'].includes(key))
+    if (unknown.length > 0) throw new Error(`Unknown field: ${unknown.join(', ')}. Allowed fields: title, severity, status`)
+    if (patch.title !== undefined && (typeof patch.title !== 'string' || !patch.title.trim())) throw new Error('title cannot be empty')
+    if (patch.severity !== undefined && !VALID_SEVERITIES.includes(patch.severity)) throw new Error('Invalid severity. Must be one of: p1, p2, p3, p4')
+    if (patch.status !== undefined && !VALID_INCIDENT_STATUSES.includes(patch.status)) {
+      throw new Error('Invalid status. Must be one of: investigating, identified, monitoring, resolved')
+    }
+
+    const incident = state.incidents.find((i) => i.id === id)
+    if (!incident) throw new Error('Incident not found')
+    const service = state.services.find((s) => s.id === incident.serviceId)
+    const now = new Date().toISOString()
+    const wasResolved = incident.status === 'resolved'
+
+    if (patch.title !== undefined) incident.title = patch.title
+    if (patch.severity !== undefined) incident.severity = patch.severity
+
+    if (patch.status !== undefined && patch.status !== incident.status) {
+      incident.updates = [
+        { id: state.nextUpdateId++, incidentId: id, status: patch.status, message: `Status changed to ${patch.status}.`, createdAt: now },
+        ...(incident.updates ?? []),
+      ]
+      incident.status = patch.status
+      incident.resolvedAt = patch.status === 'resolved' ? now : null
+      if (service && patch.status === 'resolved') {
+        if (!state.incidents.some((i) => i.serviceId === service.id && i.status !== 'resolved')) {
+          service.status = 'operational'
+          service.updatedAt = now
+        }
+      } else if (service && wasResolved) {
+        const next = nextServiceStatusForSeverity(service.status, incident.severity)
+        if (next) {
+          service.status = next
+          service.updatedAt = now
+        }
+      }
+    } else if (service && patch.severity !== undefined && !wasResolved) {
+      const next = nextServiceStatusForSeverity(service.status, incident.severity)
+      if (next) {
+        service.status = next
+        service.updatedAt = now
+      }
+    }
+
+    save()
+    return incident
+  },
+
+  async deleteIncident(id: number, _options?: { ifMatch?: string | null }): Promise<{ id: number }> {
+    await delay(DEMO_LATENCY_MS)
+    const state = getState()
+    const index = state.incidents.findIndex((i) => i.id === id)
+    if (index === -1) throw new Error('Incident not found')
+    const [removed] = state.incidents.splice(index, 1)
+    const service = state.services.find((s) => s.id === removed.serviceId)
+    if (service && removed.status !== 'resolved' && !state.incidents.some((i) => i.serviceId === service.id && i.status !== 'resolved')) {
+      service.status = 'operational'
+      service.updatedAt = new Date().toISOString()
+    }
+    save()
+    return { id }
   },
 
   async createIncident(dto: CreateIncidentDto): Promise<Incident> {

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import App from '../App'
 import { LocalStatus } from './LocalStatus'
 import { UpdateNotice } from './UpdateNotice'
+import { describeSaveFailure } from './storageErrors'
 import { loadMode, saveMode, type WorkspaceMode } from './workspace'
 import './workspace.css'
 
@@ -42,7 +43,7 @@ export function WorkspaceApp() {
   const choose = (next: WorkspaceMode) => {
     saveMode(next)
       .then(() => { setMode(next); setError('') })
-      .catch(() => setError('The data source could not be saved.'))
+      .catch((cause: unknown) => setError(describeSaveFailure(cause, 'The data source choice was not saved.')))
   }
 
   return (

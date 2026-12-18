@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import type {
   CreateIncidentDto,
@@ -9,6 +9,7 @@ import type {
   SystemMetrics,
 } from '../../shared/types'
 import { api } from './services/api'
+import { getDemoStorageState, subscribeToDemoStorage } from './services/demoApi'
 import { Masthead } from './components/Masthead'
 import { DemoBanner } from './components/DemoBanner'
 import { ServiceList } from './components/ServiceList'
@@ -25,6 +26,7 @@ export function App() {
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const demoStorage = useSyncExternalStore(subscribeToDemoStorage, getDemoStorageState)
 
   // Modals state
   const [isReportOpen, setIsReportOpen] = useState(false)
@@ -113,6 +115,17 @@ export function App() {
       />
 
       <main className="main-content">
+        {demoStorage !== 'saved' && (
+          <section aria-label="Sample data storage" className="alert alert-error">
+            <span className="alert-message" role="alert">
+              <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.75} />
+              {demoStorage === 'full'
+                ? 'Browser storage is full, so changes to the sample data are not saved and will be lost when you reload. Free space in this browser, then make the change again.'
+                : 'Browser storage is blocked, so changes to the sample data are not saved and will be lost when you reload. Allow site data for this page, then make the change again.'}
+            </span>
+          </section>
+        )}
+
         {loadFailed && (
           <section aria-label="Dashboard connection error" className="alert alert-error">
             <span className="alert-message" role="alert">

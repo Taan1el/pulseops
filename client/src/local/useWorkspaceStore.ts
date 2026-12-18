@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { EditError } from './ops'
+import { requestPersistence, type Persistence } from './persistence'
+import { describeSaveFailure } from './storageErrors'
 import { emptyWorkspace, validateWorkspace, type Workspace } from './status'
 import {
   WorkspaceConflictError,
@@ -21,6 +23,8 @@ export interface WorkspaceStore {
   stale: boolean
   /** When the last change in this tab was saved. */
   savedAt: Date | null
+  /** Whether the browser agreed to keep the workspace, asked once after the first save. */
+  persistence: Persistence
   /** Changes saved since the last status.json export or import. */
   unbackedChanges: number
   reload: () => Promise<void>
@@ -41,6 +45,8 @@ export function useWorkspaceStore(): WorkspaceStore {
   const [stale, setStale] = useState(false)
   const [savedAt, setSavedAt] = useState<Date | null>(null)
   const [unbackedChanges, setUnbackedChanges] = useState(0)
+  const [persistence, setPersistence] = useState<Persistence>('unknown')
+  const persistenceAsked = useRef(false)
   const revision = useRef(0)
   const current = useRef<Workspace | null>(null)
   const loadId = useRef(0)
@@ -88,6 +94,10 @@ export function useWorkspaceStore(): WorkspaceStore {
       current.current = value
       setWorkspace(value)
       setSavedAt(new Date())
+      if (!persistenceAsked.current) {
+        persistenceAsked.current = true
+        void requestPersistence().then(setPersistence)
+      }
       setUnbackedChanges((count) => (backedUp ? 0 : count + 1))
       return null
     } catch (cause) {
@@ -96,7 +106,7 @@ export function useWorkspaceStore(): WorkspaceStore {
         setStale(true)
         return 'Another tab saved a newer version. Reload the saved workspace, then repeat this change.'
       }
-      return `The change was not saved. ${errorText(cause)}`
+      return describeSaveFailure(cause)
     } finally {
       saving.current = false
       setBusy(false)
@@ -118,7 +128,7 @@ export function useWorkspaceStore(): WorkspaceStore {
       setUnbackedChanges(0)
       return null
     } catch (cause) {
-      return `The workspace was not cleared. ${errorText(cause)}`
+      return describeSaveFailure(cause, 'The workspace was not cleared.')
     } finally {
       saving.current = false
       setBusy(false)
@@ -127,5 +137,5 @@ export function useWorkspaceStore(): WorkspaceStore {
 
   const markBackedUp = useCallback(() => setUnbackedChanges(0), [])
 
-  return { workspace, loading, loadError, busy, stale, savedAt, unbackedChanges, reload, apply, replace, clear, markBackedUp }
+  return { workspace, loading, loadError, busy, stale, savedAt, persistence, unbackedChanges, reload, apply, replace, clear, markBackedUp }
 }

@@ -21,8 +21,10 @@
 .publish-copy { min-width: 0; }
 .publish-scope,
 .publish-note,
+.publish-storage,
 .publish-backup { font-size: 14px; margin-top: 0.4rem; }
 .publish-scope,
+.publish-storage,
 .publish-note { color: var(--ink-2); }
 .publish-note { display: block; }
 .publish-title { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 0.75rem; min-width: 0; }

@@ -695,6 +695,16 @@ textarea {
   z-index: 200;
 }
 
+.error-summary { align-items: flex-start; justify-content: flex-start; margin-bottom: 1rem; }
+.error-summary-title { font-size: 15px; margin: 0 0 0.25rem; }
+.error-summary ul { margin: 0; padding-left: 1.1rem; }
+.error-summary a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; text-decoration: underline; }
+
+/* While a toast is on screen, keep focused controls scrolled clear of it. */
+html:has(.toast-notification) {
+  scroll-padding-bottom: 7rem;
+}
+
 .empty-state {
   text-align: center;
   padding: 2.5rem 1.5rem;

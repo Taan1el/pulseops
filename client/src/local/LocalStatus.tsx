@@ -41,6 +41,7 @@ import {
 } from './ops'
 import { INCIDENT_STATUSES, LIMITS, exportJson, type LocalIncident, type LocalIncidentStatus, type LocalService, type Workspace } from './status'
 import { renderStatusHtml } from './statusHtml'
+import { describePersistence } from './persistence'
 import { useWorkspaceStore } from './useWorkspaceStore'
 import './local.css'
 
@@ -166,6 +167,7 @@ export function LocalStatus() {
             <h2 className="rail-heading" id="publish-heading">Publish</h2>
             <p className="publish-scope">PulseOps builds a status page from what you enter here. It does not monitor anything.</p>
             <output className="publish-note">{notice || (store.savedAt ? `Saved in this browser at ${clock(store.savedAt)}.` : 'Changes are saved in this browser as you make them.')}</output>
+            {store.persistence !== 'unknown' && <p className="publish-storage">{describePersistence(store.persistence)}</p>}
             {store.unbackedChanges > 0 && (
               <p className="publish-backup">
                 {pluralize(store.unbackedChanges, 'change')} since your last backup. Export status.json to keep a copy outside this browser.
