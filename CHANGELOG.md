@@ -6,9 +6,48 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-18
+
+### Added
+
+- `PATCH /api/incidents/:id` to change an incident's title, severity or status, and `DELETE /api/incidents/:id`. A status change is added to the incident's timeline, resolving or deleting the last open incident restores the service, and reopening one or raising its severity applies the same service rules as declaring it. The client has matching calls for the API and for the in-browser sample data.
+- `ETag` on `GET /api/services/:id` and `GET /api/incidents/:id`, and an optional `If-Match` header on every edit and delete. A stale value is refused with 412 and nothing is changed. Clients that do not send it work as before.
+- `/livez` and `/readyz`. The first answers while the process runs, the second checks the database and turns 503 as soon as shutdown starts. `/api/health` is unchanged.
+- A graceful shutdown on SIGTERM and SIGINT: not ready first, then the server stops accepting connections, idle ones are closed, the database is closed, and the process exits after `SHUTDOWN_TIMEOUT_MS` at the latest.
+- JSON logs on stdout with a request id on every request (a valid incoming `X-Request-Id` is kept, otherwise one is generated and echoed). Authorization headers, cookies, passwords, tokens and secrets are redacted, and request headers are never logged. Set the level with `LOG_LEVEL`.
+- Rate limits per client address: 300 requests a minute, and 60 a minute for writes. Going over answers 429 with `Retry-After`. Tune them with `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX` and `RATE_LIMIT_WRITE_MAX`.
+- `TRUST_PROXY` (a hop count, never `true`) and `CORS_ORIGINS` (exact origins) in `server/.env.example`.
+- The database now records its schema version in `PRAGMA user_version`, and an existing database is adopted without changing its data.
+- An error summary on every form in the dashboard and the workspace editor: it lists what is wrong and how to fix it, takes focus, links to each field and keeps what was typed.
+- The editor asks the browser to keep your workspace after the first save and shows the answer beside the save status.
+- The dashboard says when the sample data cannot be saved because browser storage is full or blocked.
+
+### Changed
+
+- Error responses are `application/problem+json` with `type`, `title`, `status`, `detail` and `instance`. The `success` and `error` fields are still there with the same text. The client reads `detail` first.
+- Every route checks its body, query and path ids against an allowlist. An unknown field, a wrong type or a value over its limit is now a 400 instead of being ignored. An empty PATCH is a 400, and a malformed id in the path is a 400 rather than a 404.
+- A request body must be `application/json` (415 otherwise), at most 16 KB (413 otherwise) and uncompressed.
+- CORS is off unless `CORS_ORIGINS` lists an origin. It used to answer every origin.
+- Moving an incident out of resolved through a status update now clears its resolution time.
+- SQLite connections use WAL, `synchronous=NORMAL`, a 5 second busy timeout and enforced foreign keys.
+- The container health check calls `/livez` with node and the image no longer installs curl. The CI smoke test also checks `/livez`, `/readyz`, the page's Content Security Policy and the container's health status.
+- `.dockerignore` also excludes env files and coverage output.
+
 ### Fixed
 
+- `/api/health` reports the version from `package.json` instead of a fixed string.
+- A database that could not be opened no longer stays open.
+- A failed browser write, including a full store, now says so, tells you to export status.json and free space, and leaves what is on screen and what was saved as it was.
+- Closing a dialog in the dashboard puts focus back on the button that opened it, or on the page heading if that button is gone, instead of the page body.
+- While a toast is showing, keyboard focus scrolls clear of it.
 - Right after the workspace loads, reloads or is imported, the page title field shows the saved title instead of the previous one, and Save title stays disabled until you change it.
+- Updated body-parser, qs and proxy-addr to releases without known advisories.
+
+### Security
+
+- Security headers on every response: HSTS, `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, a Permissions-Policy denying camera, microphone and geolocation, `Cross-Origin-Opener-Policy: same-origin`, no `X-Powered-By`, and `Cache-Control: no-store` under `/api`. The dashboard page is served with a Content Security Policy matching the published build.
+- A 500 response has a generic body. Messages, stacks, SQL and paths stay in the log.
+- Rate limiting reads `X-Forwarded-For` only when `TRUST_PROXY` says how many proxies to believe.
 
 ## [1.1.0] - 2026-12-13
 
