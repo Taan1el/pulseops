@@ -43,7 +43,7 @@ export function Masthead({
         </div>
       </div>
 
-      <h1 aria-live="polite" className={`status-sentence tone-${tone}`}>
+      <h1 aria-live="polite" className={`status-sentence tone-${tone}`} id="dashboard-heading" tabIndex={-1}>
         {statusLabel}
       </h1>
 

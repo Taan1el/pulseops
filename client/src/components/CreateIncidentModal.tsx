@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { TriangleAlert, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import type { CreateIncidentDto, IncidentSeverity, Service } from '../../../shared/types'
 import { useEscapeToClose } from '../hooks/useEscapeToClose'
+import { useReturnFocus } from '../hooks/useReturnFocus'
+import { ErrorSummary, type FormProblem } from './ErrorSummary'
 
 interface CreateIncidentModalProps {
   services: Service[]
@@ -21,22 +23,27 @@ export function CreateIncidentModal({
   const [severity, setSeverity] = useState<IncidentSeverity>('p2')
   const [summary, setSummary] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [problems, setProblems] = useState<FormProblem[]>([])
 
   useEscapeToClose(isOpen, onClose)
+  useReturnFocus(isOpen)
 
   if (!isOpen) return null
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!title.trim() || !summary.trim() || !serviceId) {
-      setError('Fill out every required field.')
+    const found: FormProblem[] = []
+    if (!title.trim()) found.push({ field: 'incident-title', message: 'Enter an incident title.' })
+    if (!serviceId) found.push({ field: 'incident-service', message: 'Choose the affected service.' })
+    if (!summary.trim()) found.push({ field: 'incident-summary', message: 'Enter a summary of the symptoms and the impact.' })
+    if (found.length > 0) {
+      setProblems(found)
       return
     }
 
     try {
       setSubmitting(true)
-      setError(null)
+      setProblems([])
       await onSubmit({
         title: title.trim(),
         serviceId: Number(serviceId),
@@ -47,7 +54,7 @@ export function CreateIncidentModal({
       setSummary('')
       onClose()
     } catch (err: any) {
-      setError(err.message || 'Could not declare the incident.')
+      setProblems([{ message: err.message || 'The incident could not be declared. Check your connection and try again.' }])
     } finally {
       setSubmitting(false)
     }
@@ -77,15 +84,9 @@ export function CreateIncidentModal({
           </button>
         </div>
 
-        {error && (
-          <div className="alert alert-error" role="alert">
-            <span className="alert-message">
-              <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.75} /> {error}
-            </span>
-          </div>
-        )}
+        <ErrorSummary problems={problems} />
 
-        <form onSubmit={handleSubmit}>
+        <form noValidate onSubmit={handleSubmit}>
           <div className="form-group">
             <label htmlFor="incident-title">Incident title *</label>
             <input

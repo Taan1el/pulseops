@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { TriangleAlert, X } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { X } from 'lucide-react'
+import { ErrorSummary, type FormProblem } from '../components/ErrorSummary'
 import { importStatus } from './importStatus'
 import { INCIDENT_STATUS_LABEL, SERVICE_STATUS_LABEL, SEVERITY_LABEL, pluralize } from './derive'
 import type { IncidentInput, ServiceInput, UpdateInput } from './ops'
@@ -104,30 +105,34 @@ export function Dialog({ title, eyebrow, onClose, locked = false, children }: Di
   )
 }
 
-function ErrorLine({ message }: { message: string }) {
-  if (!message) return null
-  return (
-    <div className="alert alert-error" role="alert">
-      <span className="alert-message">
-        <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.75} /> {message}
-      </span>
-    </div>
-  )
+/** One message for the whole dialog, shown in the same summary as field problems. */
+function ErrorLine({ message, field }: { message: string; field?: string }) {
+  // A new list is what pulls focus to the summary, so it only changes when the message does.
+  const problems = useMemo(() => (message ? [{ field, message }] : []), [message, field])
+  return <ErrorSummary problems={problems} />
 }
 
-/** Shared submit handling: run the save, show its error, close on success. */
+/**
+ * Shared submit handling. Problems found before saving (`found`) are listed with links to their fields
+ * and nothing is sent. Otherwise the save runs, its error is listed, and the dialog closes on success.
+ * Entered values stay in place either way.
+ */
 function useSubmit<T>(submit: Submit<T>, onClose: () => void) {
-  const [error, setError] = useState('')
+  const [problems, setProblems] = useState<FormProblem[]>([])
   const [pending, setPending] = useState(false)
-  const run = async (value: T) => {
+  const run = async (value: T, found: FormProblem[] = []) => {
+    if (found.length > 0) {
+      setProblems(found)
+      return
+    }
     setPending(true)
-    setError('')
+    setProblems([])
     const message = await submit(value)
     setPending(false)
-    if (message) setError(message)
+    if (message) setProblems([{ message }])
     else onClose()
   }
-  return { error, pending, run }
+  return { problems, pending, run }
 }
 
 interface FormActionsProps {
@@ -149,13 +154,22 @@ export function ServiceDialog({ service, onSubmit, onClose }: { service?: LocalS
   const [name, setName] = useState(service?.name ?? '')
   const [description, setDescription] = useState(service?.description ?? '')
   const [status, setStatus] = useState<LocalServiceStatus>(service?.status ?? 'operational')
-  const { error, pending, run } = useSubmit(onSubmit, onClose)
+  const { problems, pending, run } = useSubmit(onSubmit, onClose)
   const ids = { name: useId(), description: useId(), status: useId() }
 
   return (
     <Dialog eyebrow="Service" locked={pending} onClose={onClose} title={service ? 'Edit service' : 'Register service'}>
-      <ErrorLine message={error} />
-      <form onSubmit={(event: FormEvent) => { event.preventDefault(); void run({ name, description, status }) }}>
+      <ErrorSummary problems={problems} />
+      <form
+        noValidate
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault()
+          const found: FormProblem[] = []
+          if (!name.trim()) found.push({ field: ids.name, message: 'Enter a service name.' })
+          if (!description.trim()) found.push({ field: ids.description, message: 'Enter a description of what the service does.' })
+          void run({ name, description, status }, found)
+        }}
+      >
         <div className="form-group">
           <label htmlFor={ids.name}>Name *</label>
           <input data-autofocus="" id={ids.name} maxLength={LIMITS.serviceName} onChange={(event) => setName(event.target.value)} required value={name} />
@@ -192,16 +206,23 @@ export function IncidentDialog({ services, incident, onSubmit, onClose }: Incide
   const [severity, setSeverity] = useState<LocalIncidentSeverity>(incident?.severity ?? 'p3')
   const [summary, setSummary] = useState(incident?.summary ?? '')
   const [startedAt, setStartedAt] = useState('')
-  const { error, pending, run } = useSubmit(onSubmit, onClose)
+  const { problems, pending, run } = useSubmit(onSubmit, onClose)
   const ids = { title: useId(), service: useId(), severity: useId(), summary: useId(), started: useId() }
 
   return (
     <Dialog eyebrow="Incident" locked={pending} onClose={onClose} title={incident ? 'Edit incident' : 'Declare incident'}>
-      <ErrorLine message={error} />
+      <ErrorSummary problems={problems} />
       <form
+        noValidate
         onSubmit={(event: FormEvent) => {
           event.preventDefault()
-          void run({ serviceId, title, severity, summary, startedAt: startedAt ? new Date(startedAt) : undefined })
+          const found: FormProblem[] = []
+          if (!title.trim()) found.push({ field: ids.title, message: 'Enter an incident title.' })
+          if (!summary.trim()) found.push({ field: ids.summary, message: 'Enter a summary of what is happening and who is affected.' })
+          if (startedAt && !(new Date(startedAt).getTime() <= Date.now())) {
+            found.push({ field: ids.started, message: 'The start time is in the future or not a valid date. Choose a time that has passed, or leave it empty to start now.' })
+          }
+          void run({ serviceId, title, severity, summary, startedAt: startedAt ? new Date(startedAt) : undefined }, found)
         }}
       >
         <div className="form-group">
@@ -249,13 +270,19 @@ interface UpdateDialogProps {
 export function UpdateDialog({ incident, initialStatus, onSubmit, onClose }: UpdateDialogProps) {
   const [status, setStatus] = useState<LocalIncidentStatus>(initialStatus)
   const [message, setMessage] = useState('')
-  const { error, pending, run } = useSubmit(onSubmit, onClose)
+  const { problems, pending, run } = useSubmit(onSubmit, onClose)
   const ids = { status: useId(), message: useId() }
 
   return (
     <Dialog eyebrow={incident.title} locked={pending} onClose={onClose} title={initialStatus === 'resolved' ? 'Resolve incident' : 'Post timeline update'}>
-      <ErrorLine message={error} />
-      <form onSubmit={(event: FormEvent) => { event.preventDefault(); void run({ status, message }) }}>
+      <ErrorSummary problems={problems} />
+      <form
+        noValidate
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault()
+          void run({ status, message }, message.trim() ? [] : [{ field: ids.message, message: 'Enter the update message that readers of the status page will see.' }])
+        }}
+      >
         <div className="form-group">
           <label htmlFor={ids.status}>New status *</label>
           <select id={ids.status} onChange={(event) => setStatus(event.target.value as LocalIncidentStatus)} value={status}>
@@ -355,7 +382,7 @@ export function ImportDialog({ current, onReplace, onClose }: ImportDialogProps)
   return (
     <Dialog eyebrow="Backup" locked={locked} onClose={onClose} title="Import status.json">
       <p className="modal-subtitle">Choose a status.json file exported from PulseOps. The file is read in this browser and goes nowhere else.</p>
-      <ErrorLine message={error} />
+      <ErrorLine field={fileId} message={error} />
       <div className="form-group">
         <label htmlFor={fileId}>status.json file</label>
         <input accept=".json,application/json" data-autofocus="" disabled={locked} id={fileId} onChange={(event) => choose(event.target.files?.[0])} type="file" />

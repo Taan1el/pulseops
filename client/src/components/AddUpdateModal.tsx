@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { TriangleAlert, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import type { AddIncidentUpdateDto, Incident, IncidentStatus } from '../../../shared/types'
 import { useEscapeToClose } from '../hooks/useEscapeToClose'
+import { useReturnFocus } from '../hooks/useReturnFocus'
+import { ErrorSummary, type FormProblem } from './ErrorSummary'
 
 interface AddUpdateModalProps {
   incident: Incident | null
@@ -19,22 +21,23 @@ export function AddUpdateModal({
   const [status, setStatus] = useState<IncidentStatus>(incident?.status ?? 'identified')
   const [message, setMessage] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [problems, setProblems] = useState<FormProblem[]>([])
 
   useEscapeToClose(isOpen, onClose)
+  useReturnFocus(isOpen)
 
   if (!isOpen || !incident) return null
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!message.trim()) {
-      setError('Describe the update before posting it.')
+      setProblems([{ field: 'update-message', message: 'Enter the update message before posting it.' }])
       return
     }
 
     try {
       setSubmitting(true)
-      setError(null)
+      setProblems([])
       await onSubmit(incident.id, {
         status,
         message: message.trim(),
@@ -42,7 +45,7 @@ export function AddUpdateModal({
       setMessage('')
       onClose()
     } catch (err: any) {
-      setError(err.message || 'Could not post the update.')
+      setProblems([{ message: err.message || 'The update could not be posted. Check your connection and try again.' }])
     } finally {
       setSubmitting(false)
     }
@@ -76,15 +79,9 @@ export function AddUpdateModal({
           Incident: <strong>{incident.title}</strong>
         </p>
 
-        {error && (
-          <div className="alert alert-error" role="alert">
-            <span className="alert-message">
-              <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.75} /> {error}
-            </span>
-          </div>
-        )}
+        <ErrorSummary problems={problems} />
 
-        <form onSubmit={handleSubmit}>
+        <form noValidate onSubmit={handleSubmit}>
           <div className="form-group">
             <label htmlFor="update-status">Status *</label>
             <select

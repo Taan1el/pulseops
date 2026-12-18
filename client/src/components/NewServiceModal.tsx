@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { TriangleAlert, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import type { CreateServiceDto, ServiceTier } from '../../../shared/types'
 import { useEscapeToClose } from '../hooks/useEscapeToClose'
+import { useReturnFocus } from '../hooks/useReturnFocus'
+import { ErrorSummary, type FormProblem } from './ErrorSummary'
 
 interface NewServiceModalProps {
   isOpen: boolean
@@ -14,22 +16,26 @@ export function NewServiceModal({ isOpen, onClose, onSubmit }: NewServiceModalPr
   const [description, setDescription] = useState('')
   const [tier, setTier] = useState<ServiceTier>('standard')
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [problems, setProblems] = useState<FormProblem[]>([])
 
   useEscapeToClose(isOpen, onClose)
+  useReturnFocus(isOpen)
 
   if (!isOpen) return null
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!name.trim() || !description.trim()) {
-      setError('Provide a name and a description.')
+    const found: FormProblem[] = []
+    if (!name.trim()) found.push({ field: 'service-name', message: 'Enter a service name, for example "Identity management service".' })
+    if (!description.trim()) found.push({ field: 'service-description', message: 'Enter a description of what the service does.' })
+    if (found.length > 0) {
+      setProblems(found)
       return
     }
 
     try {
       setSubmitting(true)
-      setError(null)
+      setProblems([])
       await onSubmit({
         name: name.trim(),
         description: description.trim(),
@@ -39,7 +45,7 @@ export function NewServiceModal({ isOpen, onClose, onSubmit }: NewServiceModalPr
       setDescription('')
       onClose()
     } catch (err: any) {
-      setError(err.message || 'Could not register the service.')
+      setProblems([{ message: err.message || 'The service could not be registered. Check your connection and try again.' }])
     } finally {
       setSubmitting(false)
     }
@@ -69,15 +75,9 @@ export function NewServiceModal({ isOpen, onClose, onSubmit }: NewServiceModalPr
           </button>
         </div>
 
-        {error && (
-          <div className="alert alert-error" role="alert">
-            <span className="alert-message">
-              <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.75} /> {error}
-            </span>
-          </div>
-        )}
+        <ErrorSummary problems={problems} />
 
-        <form onSubmit={handleSubmit}>
+        <form noValidate onSubmit={handleSubmit}>
           <div className="form-group">
             <label htmlFor="service-name">Service name *</label>
             <input
